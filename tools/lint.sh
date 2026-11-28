@@ -6,30 +6,26 @@ if (($# != 0)); then
   exit 2
 fi
 
-tidy=${CLANG_TIDY:-clang-tidy-20}
-runner=${RUN_CLANG_TIDY:-run-clang-tidy-20}
-compiler=${CLANGXX:-clang++-20}
+tidy=${CLANG_TIDY:-clang-tidy}
+runner=${RUN_CLANG_TIDY:-run-clang-tidy}
+compiler=${CLANGXX:-clang++}
 build_dir=${TERMFORGE_TIDY_BUILD_DIR:-build-tidy}
 jobs=${TERMFORGE_TIDY_JOBS:-2}
 
 for tool in "$tidy" "$runner" "$compiler"; do
   if ! command -v "$tool" >/dev/null 2>&1; then
-    echo "error: $tool was not found; install Clang/clang-tidy 20.x" >&2
+    echo "error: $tool was not found; install Clang and clang-tidy 20 or newer" >&2
     exit 1
   fi
 done
 
-tidy_version=$($tidy --version)
-if [[ ! "$tidy_version" =~ version[[:space:]]20\. ]]; then
-  echo "error: TermForge linting requires clang-tidy 20.x; found: $tidy_version" >&2
-  exit 1
-fi
-
-compiler_version=$($compiler --version)
-if [[ ! "$compiler_version" =~ version[[:space:]]20\. ]]; then
-  echo "error: TermForge linting requires Clang 20.x; found: $compiler_version" >&2
-  exit 1
-fi
+for tool in "$tidy" "$compiler"; do
+  version=$("$tool" --version)
+  if [[ ! "$version" =~ version[[:space:]]([0-9]+)\. ]] || ((10#${BASH_REMATCH[1]} < 20)); then
+    echo "error: TermForge linting requires Clang and clang-tidy 20 or newer; $tool reported: $version" >&2
+    exit 1
+  fi
+done
 
 if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
   echo "error: TERMFORGE_TIDY_JOBS must be a positive integer" >&2

@@ -10,35 +10,39 @@ on:
 
 jobs:
   clang-tidy:
-    name: Clang Tidy 20
+    name: Clang Tidy (distro)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Clang Tidy 20
+      - name: Install distro Clang and Clang Tidy
         run: |
-          wget https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh 20
-          sudo apt-get install -y clang-tidy-20 clang-tools-20
+          sudo apt-get update
+          sudo apt-get install -y clang clang-tidy
+
+      - name: Show Clang and Clang Tidy versions
+        run: |
+          clang++ --version
+          clang-tidy --version
 
       - name: Check shipped library
         run: tools/lint.sh
 
   format:
-    name: Clang Format 20
+    name: Clang Format (distro)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Clang Format 20
+      - name: Install distro Clang Format
         run: |
-          wget https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh 20
-          sudo apt-get install -y clang-format-20
+          sudo apt-get update
+          sudo apt-get install -y clang-format
+
+      - name: Show Clang Format version
+        run: clang-format --version
 
       - name: Check formatting
         run: tools/format.sh --check
@@ -74,31 +78,53 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   clang:
-    name: Clang ${{ matrix.version }} (Ubuntu ${{ matrix.os }})
-    runs-on: ubuntu-${{ matrix.os }}
+    name: Clang (distro)
+    runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [latest]
-        # 19 is the first clang whose __cpp_concepts passes libstdc++'s
-        # <expected> guard — 17/18 cannot compile std::expected at all.
-        version: [19, 20]
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Clang ${{ matrix.version }}
-        # llvm.sh picks the right distro codename and repo signing setup
-        # (the old hand-rolled jammy repo + apt-key broke on noble runners).
+      - name: Install distro Clang
         run: |
-          wget https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh ${{ matrix.version }}
+          sudo apt-get update
+          sudo apt-get install -y clang
+
+      - name: Show Clang version
+        run: clang++ --version
 
       - name: Configure
         run: >
           cmake -B build
-          -DCMAKE_CXX_COMPILER=clang++-${{ matrix.version }}
+          -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_FLAGS="-Werror"
+
+      - name: Build
+        run: cmake --build build -j$(nproc)
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  clang-minimum:
+    # 19 is the first Clang whose __cpp_concepts passes libstdc++'s <expected> guard.
+    name: "Clang 19 minimum (std::expected floor)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang 19
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19
+
+      - name: Show Clang 19 version
+        run: PATH="/usr/lib/llvm-19/bin:$PATH" clang++ --version
+
+      - name: Configure
+        run: >
+          cmake -B build
+          -DCMAKE_CXX_COMPILER=clang++-19
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_CXX_FLAGS="-Werror"
 
@@ -120,7 +146,7 @@ jobs:
       matrix:
         compiler:
           - { name: GCC 14, kind: gcc, version: 14, cxx: g++-14 }
-          - { name: Clang 20, kind: clang, version: 20, cxx: clang++-20 }
+          - { name: Distro Clang, kind: clang, cxx: clang++ }
     steps:
       - uses: actions/checkout@v4
 
@@ -130,12 +156,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y g++-${{ matrix.compiler.version }}
 
-      - name: Install Clang ${{ matrix.compiler.version }}
+      - name: Install distro Clang
         if: matrix.compiler.kind == 'clang'
         run: |
-          wget https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh ${{ matrix.compiler.version }}
+          sudo apt-get update
+          sudo apt-get install -y clang
+
+      - name: Show Clang version
+        if: matrix.compiler.kind == 'clang'
+        run: clang++ --version
 
       - name: Configure shipped library
         run: >
@@ -273,7 +302,7 @@ jobs:
       matrix:
         cc:
           - { name: GCC 14,   kind: gcc,   version: 14, cxx: g++-14 }
-          - { name: Clang 20, kind: clang, version: 20, cxx: clang++-20 }
+          - { name: Distro Clang, kind: clang, cxx: clang++ }
     steps:
       - uses: actions/checkout@v4
 
@@ -283,12 +312,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y g++-${{ matrix.cc.version }}
 
-      - name: Install Clang ${{ matrix.cc.version }}
+      - name: Install distro Clang
         if: matrix.cc.kind == 'clang'
         run: |
-          wget https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh ${{ matrix.cc.version }}
+          sudo apt-get update
+          sudo apt-get install -y clang
+
+      - name: Show Clang version
+        if: matrix.cc.kind == 'clang'
+        run: clang++ --version
 
       # Zero extra options: proves bin/examples/tests default OFF off top level
       # and that no Catch2 is cloned into a consumer's tree.
