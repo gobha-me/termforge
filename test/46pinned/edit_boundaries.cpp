@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <string>
 #include <vector>
@@ -89,12 +90,26 @@ TEST_CASE("pinned: a partial edit meters only its APC after preceding text",
       driver.pin_image(tfsupport::solid(4, 4, Pixel{1, 2, 3, 255}));
   REQUIRE(pin);
   driver.flush();
+  const auto upload_bytes = wire.size();
+  REQUIRE(upload_bytes > 0);
+  const auto upload = tfsupport::apcs(wire);
+  REQUIRE(upload.size() == 1);
+  REQUIRE(tfsupport::key_value(upload[0], "a") == "t");
   wire.clear();
 
   driver.draw_text(2, 3, "AB", Rgb{1, 2, 3}, Rgb{4, 5, 6}, Attr::None);
   const Image block{1, 1, {Pixel{9, 8, 7, 128}}};
   REQUIRE(driver.edit_pinned(*pin, PixelPoint{1, 1}, block,
                              ImageComposition::Overwrite));
+  constexpr auto max = std::numeric_limits<int>::max();
+  for (const auto offset :
+       {PixelPoint{0, -1}, PixelPoint{max, 0}, PixelPoint{0, max}}) {
+    CAPTURE(offset.x, offset.y);
+    const auto refused =
+        driver.edit_pinned(*pin, offset, block, ImageComposition::Overwrite);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().severity == Severity::Warning);
+  }
   driver.flush();
 
   const auto commands = tfsupport::apcs(wire);
@@ -123,4 +138,14 @@ TEST_CASE("pinned: a partial edit meters only its APC after preceding text",
   CHECK(metered.image_transmit == 0);
   CHECK(metered.cells == cell_bytes);
   CHECK(metered.total() == wire.size());
+  CHECK(driver.residency() == ImageResidency{0, 1, 68});
+
+  wire.clear();
+  driver.flush();
+  CHECK(wire.empty());
+  CHECK(driver.last_frame_bytes().total() == 0);
+  const auto cumulative = driver.total_bytes();
+  CHECK(cumulative.image_transmit == upload_bytes);
+  CHECK(cumulative.image_edit == edit_bytes);
+  CHECK(cumulative.cells == cell_bytes);
 }

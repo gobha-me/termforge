@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <vector>
 
 #include "termforge/core/types.hpp"
@@ -65,4 +66,30 @@ TEST_CASE("Image: cropped blend preserves the source row stride",
   CHECK(source.at(0, 2) == Pixel{61, 62, 63, 255});
   CHECK(source.at(1, 2) == Pixel{71, 72, 73, 255});
   CHECK(source.at(2, 2) == Pixel{81, 82, 83, 255});
+}
+
+TEST_CASE("Image: cropped blend keeps its alignment when both images clip",
+          "[image][failure][mutation-boundary]") {
+  constexpr Pixel background{0, 0, 0, 255};
+  const Image source{3, 3,
+                     std::vector<Pixel>{{1, 2, 3, 255},
+                                        {11, 12, 13, 255},
+                                        {21, 22, 23, 255},
+                                        {255, 0, 0, 128},
+                                        {9, 8, 7, 0},
+                                        {51, 52, 53, 255},
+                                        {61, 62, 63, 255},
+                                        {71, 72, 73, 255},
+                                        {81, 82, 83, 255}}};
+  Image destination{4, 3, std::vector<Pixel>(12, background)};
+
+  // Trimming source x = -1 shifts the paste right by one. The destination
+  // then clips source row 0 at the top and source column 2 at the right.
+  destination.blend(source, Rect{-1, 0, 4, 3}, 1, -1);
+
+  const Pixel expected[] = {
+      background, background, {128, 0, 0, 255},  background,
+      background, background, {61, 62, 63, 255}, {71, 72, 73, 255},
+      background, background, background,        background};
+  CHECK(std::ranges::equal(destination.pixels(), expected));
 }

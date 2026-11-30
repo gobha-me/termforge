@@ -4,13 +4,17 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cerrno>
+#include <csignal>
 #include <cstdint>
-#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <string>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "gen_gradient.hpp"
 #include "termforge/core/image_loader.hpp"
@@ -24,11 +28,22 @@ namespace {
 namespace fs = std::filesystem;
 
 struct TempRgba {
+  fs::path directory;
   fs::path path;
-  explicit TempRgba(const char* name) : path(fs::temp_directory_path() / name) {
-    fs::remove(path);
+  explicit TempRgba(const char* name) {
+    std::string pattern =
+        (fs::temp_directory_path() / "termforge-gen-gradient-XXXXXX").string();
+    const auto* made = ::mkdtemp(pattern.data());
+    REQUIRE(made != nullptr);
+    directory = made;
+    path = directory / name;
   }
-  ~TempRgba() { fs::remove(path); }
+  ~TempRgba() {
+    std::error_code error;
+    fs::remove_all(directory, error);
+  }
+  TempRgba(const TempRgba&) = delete;
+  auto operator=(const TempRgba&) -> TempRgba& = delete;
   auto c_str() const -> std::string { return path.string(); }
 };
 
@@ -156,13 +171,37 @@ TEST_CASE("gen_gradient: unopenable target reports failure, creates nothing",
   // A directory that does not exist: the ofstream cannot open, so write_file
   // must report failure rather than return a half-written asset. Valid dims,
   // so this exercises the output-error path and not the dimension guard.
-  const auto missing =
-      fs::temp_directory_path() / "termforge-gen-gradient-absent-dir";
-  fs::remove_all(missing);
+  const TempRgba tmp("absent-dir");
+  const auto& missing = tmp.path;
   const auto target = missing / "out.rgba";
   REQUIRE_FALSE(gen_gradient::write_file(target.string(), 4, 4));
   REQUIRE_FALSE(fs::exists(target));
   REQUIRE_FALSE(fs::exists(missing));
+}
+
+TEST_CASE("gen_gradient: a failed write removes the partial asset",
+          "[gen_gradient][failure]") {
+  const TempRgba tmp("partial.rgba");
+  const auto path = tmp.c_str();
+  const pid_t child = ::fork();
+  REQUIRE(child >= 0);
+  if (child == 0) {
+    // A 4x4 asset needs 72 bytes. Let the header fit, then have the kernel
+    // reject further writes. The limit and signal handling are child-local.
+    const rlimit limit{8, 8};
+    if (std::signal(SIGXFSZ, SIG_IGN) == SIG_ERR ||
+        ::setrlimit(RLIMIT_FSIZE, &limit) != 0)
+      ::_exit(2);
+    ::_exit(gen_gradient::write_file(path, 4, 4) ? 1 : 0);
+  }
+
+  int status = 0;
+  REQUIRE(::waitpid(child, &status, 0) == child);
+  REQUIRE(WIFEXITED(status));
+  CHECK(WEXITSTATUS(status) == 0);
+  CHECK_FALSE(fs::exists(tmp.path));
+  REQUIRE(gen_gradient::write_file(path, 4, 4));
+  CHECK(fs::file_size(tmp.path) == 72);
 }
 
 TEST_CASE("gen_gradient: inclusive dimension endpoints reset stale errno",

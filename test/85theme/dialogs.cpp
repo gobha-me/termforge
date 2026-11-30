@@ -62,9 +62,9 @@ auto identical(const Screen& a, const Screen& b) -> void {
 struct Directory {
   std::filesystem::path root;
   Directory() {
-    std::string name = (std::filesystem::temp_directory_path() /
-                        "termforge-theme-dialogs.XXXXXX")
-                           .string();
+    const auto parent =
+        std::filesystem::canonical(std::filesystem::temp_directory_path());
+    std::string name = (parent / "termforge-theme-dialogs.XXXXXX").string();
     const auto* made = ::mkdtemp(name.data());
     REQUIRE(made != nullptr);
     root = made;
