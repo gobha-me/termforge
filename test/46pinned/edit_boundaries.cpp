@@ -248,3 +248,70 @@ TEST_CASE("pinned: text, an upload, and two partial edits have separate meters",
   CHECK(cumulative.image_transmit == root_bytes + transmit_bytes);
   CHECK(cumulative.cells == cell_bytes);
 }
+
+TEST_CASE("pinned: partial edit metering at the Kitty chunk limit",
+          "[pinned][kitty][edit][bytes]") {
+  struct Boundary {
+    int width;
+    std::size_t chunks;
+    std::size_t final_payload;
+  };
+  // 768 RGBA pixels encode to 4096 bytes. One more pixel needs another APC.
+  const Boundary boundaries[] = {{768, 1, 4096}, {769, 2, 8}};
+  constexpr int root_width = 769;
+
+  for (const auto& boundary : boundaries) {
+    DYNAMIC_SECTION(boundary.width << " pixels") {
+      KittyDriver driver;
+      std::string wire;
+      driver.set_output(&wire);
+      const auto pin = driver.pin_image(
+          tfsupport::solid(root_width, 2, Pixel{1, 2, 3, 255}));
+      REQUIRE(pin);
+      driver.flush();
+      wire.clear();
+
+      auto block = tfsupport::solid(boundary.width, 1, Pixel{9, 8, 7, 128});
+      block.pixels().back() = Pixel{17, 19, 23, 127};
+      const PixelPoint edge{root_width - boundary.width, 1};
+      REQUIRE(
+          driver.edit_pinned(*pin, edge, block, ImageComposition::Overwrite));
+      driver.draw_text(2, 3, "after edit", Rgb{1, 2, 3}, Rgb{4, 5, 6},
+                       Attr::None);
+      driver.flush();
+
+      const auto commands = tfsupport::apcs(wire);
+      REQUIRE(commands.size() == boundary.chunks);
+      CHECK(commands.front().payload.size() == 4096);
+      CHECK(commands.back().payload.size() == boundary.final_payload);
+      CHECK(tfsupport::key_value(commands.front(), "i") ==
+            std::to_string(pin->id));
+      CHECK(tfsupport::key_value(commands.front(), "x") ==
+            std::to_string(edge.x));
+      CHECK(tfsupport::key_value(commands.front(), "y") == "1");
+
+      std::size_t edit_bytes = 0;
+      for (std::size_t i = 0; i < commands.size(); ++i) {
+        CAPTURE(i);
+        const auto& command = commands[i];
+        REQUIRE(command.has_payload);
+        CHECK(tfsupport::key_value(command, "a") == "f");
+        CHECK(tfsupport::key_value(command, "r") == "1");
+        CHECK(tfsupport::key_value(command, "m") ==
+              (i + 1 < commands.size() ? "1" : "0"));
+        // ESC _ G, semicolon, and ESC backslash surround the keys and payload.
+        edit_bytes += command.keys.size() + command.payload.size() + 6;
+      }
+      const auto raw = std::as_bytes(block.pixels());
+      CHECK(tfsupport::reassemble(wire) ==
+            std::vector<std::byte>{raw.begin(), raw.end()});
+
+      REQUIRE(wire.find("after edit") != std::string::npos);
+      REQUIRE(wire.size() > edit_bytes);
+      const auto frame = driver.last_frame_bytes();
+      CHECK(frame.image_edit == edit_bytes);
+      CHECK(frame.image_transmit == 0);
+      CHECK(frame.cells == wire.size() - edit_bytes);
+    }
+  }
+}

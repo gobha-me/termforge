@@ -94,6 +94,33 @@ TEST_CASE("Image: cropped blend keeps its alignment when both images clip",
   CHECK(std::ranges::equal(destination.pixels(), expected));
 }
 
+TEST_CASE("Image: a top-clipped crop blends into a translucent destination",
+          "[image][failure]") {
+  constexpr Pixel background{0, 0, 0, 128};
+  const Image source{3, 3,
+                     std::vector<Pixel>{{7, 8, 9, 255},
+                                        {255, 0, 0, 128},
+                                        {13, 17, 19, 0},
+                                        {23, 29, 31, 255},
+                                        {37, 41, 43, 255},
+                                        {0, 0, 255, 128},
+                                        {47, 53, 59, 255},
+                                        {61, 67, 71, 255},
+                                        {73, 79, 83, 255}}};
+  Image destination{3, 3, std::vector<Pixel>(9, background)};
+
+  // Source clipping moves the paste down a row. Destination clipping drops
+  // the first source column and the last source row.
+  destination.blend(source, Rect{0, -1, 3, 4}, -1, 0);
+
+  const Pixel expected[] = {
+      background,        background,       background, // y = 0
+      {170, 0, 0, 192},  background,       background, // y = 1
+      {37, 41, 43, 255}, {0, 0, 170, 192}, background, // y = 2
+  };
+  CHECK(std::ranges::equal(destination.pixels(), expected));
+}
+
 TEST_CASE("Image: self-blend keeps the clipped crop aligned without smearing",
           "[image][failure][mutation-boundary]") {
   Image image{3, 3,

@@ -42,3 +42,23 @@ cmp "$expected" "$asset"
 mkdir "$scratch/output-directory"
 expect_failure 'error: failed to write' "$scratch/output-directory" 3 2
 [[ -d $scratch/output-directory ]]
+
+partial="$scratch/partial.rgba"
+(
+  # Let the tool create the file and start writing, then force a short write.
+  # Ignore SIGXFSZ so the tool can report the error and clean up.
+  trap '' XFSZ
+  ulimit -f 1
+  expect_failure 'error: failed to write' "$partial" 128 128
+)
+if [[ -e $partial ]]; then
+  printf 'Failed write left a partial asset at %s\n' "$partial" >&2
+  exit 1
+fi
+"$generator" "$partial" 3 2
+cmp "$expected" "$partial"
+
+# strtoul can turn this negative height into 1 even with leading whitespace.
+wrapped_height=" -$(getconf ULONG_MAX)"
+expect_failure 'error: invalid height' "$asset" 3 "$wrapped_height"
+cmp "$expected" "$asset"
