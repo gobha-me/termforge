@@ -29,6 +29,25 @@ printf '%b' \
   '\xff\x00\xff\xff\x80\x7f\xff\xff\x00\xff\xff\xff' >"$expected"
 cmp "$expected" "$asset"
 
+strip="$scratch/strip.rgba"
+strip_expected="$scratch/expected-strip.rgba"
+"$generator" "$strip" 1 3
+printf '%b' \
+  '\x01\x00\x00\x00\x03\x00\x00\x00' \
+  '\xff\x00\x00\xff\xff\x00\x7f\xff\xff\x00\xff\xff' >"$strip_expected"
+cmp "$strip_expected" "$strip"
+
+"$generator" "$strip" 3 1
+printf '%b' \
+  '\x03\x00\x00\x00\x01\x00\x00\x00' \
+  '\xff\x00\x00\xff\x80\x7f\x00\xff\x00\xff\x00\xff' >"$strip_expected"
+cmp "$strip_expected" "$strip"
+
+# Reusing the path for a smaller image must leave no trailing pixels.
+"$generator" "$strip" 1 1
+printf '%b' '\x01\x00\x00\x00\x01\x00\x00\x00\xff\x00\x00\xff' >"$strip_expected"
+cmp "$strip_expected" "$strip"
+
 absent="$scratch/absent.rgba"
 expect_failure 'error: invalid width' "$absent" 0 2
 if [[ -e $absent ]]; then
@@ -37,6 +56,12 @@ if [[ -e $absent ]]; then
 fi
 
 expect_failure 'error: invalid height' "$asset" 3 2junk
+cmp "$expected" "$asset"
+
+# Narrowing these before validation would yield the valid endpoints 1 and 4096.
+expect_failure 'error: invalid width' "$asset" 4294967297 2
+cmp "$expected" "$asset"
+expect_failure 'error: invalid height' "$asset" 3 4294971392
 cmp "$expected" "$asset"
 
 mkdir "$scratch/output-directory"

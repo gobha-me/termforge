@@ -161,3 +161,33 @@ TEST_CASE("Image: fill clips the right and bottom edges",
   };
   CHECK(std::ranges::equal(image.pixels(), expected));
 }
+
+TEST_CASE("Image: a blit clipped on both images copies straight RGBA",
+          "[image][failure]") {
+  constexpr Pixel background{1, 2, 3, 255};
+  const Image source{4, 3,
+                     std::vector<Pixel>{{10, 11, 12, 255},
+                                        {20, 21, 22, 255},
+                                        {30, 31, 32, 0},
+                                        {40, 41, 42, 128},
+                                        {50, 51, 52, 255},
+                                        {60, 61, 62, 255},
+                                        {70, 71, 72, 255},
+                                        {80, 81, 82, 255},
+                                        {90, 91, 92, 255},
+                                        {100, 101, 102, 255},
+                                        {110, 111, 112, 255},
+                                        {120, 121, 122, 255}}};
+  Image destination{3, 3, std::vector<Pixel>(9, background)};
+
+  // The out-of-source top row shifts the paste down. The destination clips
+  // the left column and bottom row of the remaining crop.
+  destination.blit(source, Rect{1, -1, 4, 4}, -1, 0);
+
+  const Pixel expected[] = {
+      background,        background,        background, // y = 0
+      {30, 31, 32, 0},   {40, 41, 42, 128}, background, // y = 1
+      {70, 71, 72, 255}, {80, 81, 82, 255}, background, // y = 2
+  };
+  CHECK(std::ranges::equal(destination.pixels(), expected));
+}
