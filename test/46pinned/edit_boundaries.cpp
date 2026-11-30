@@ -149,3 +149,60 @@ TEST_CASE("pinned: a partial edit meters only its APC after preceding text",
   CHECK(cumulative.image_edit == edit_bytes);
   CHECK(cumulative.cells == cell_bytes);
 }
+
+TEST_CASE("pinned: text, an upload, and two partial edits have separate meters",
+          "[pinned][kitty][edit][bytes]") {
+  KittyDriver driver;
+  std::string wire;
+  driver.set_output(&wire);
+  const auto root =
+      driver.pin_image(tfsupport::solid(4, 4, Pixel{1, 2, 3, 255}));
+  REQUIRE(root);
+  driver.flush();
+  const auto root_bytes = wire.size();
+  REQUIRE(driver.last_frame_bytes().image_transmit == root_bytes);
+  REQUIRE(root_bytes > 0);
+  wire.clear();
+
+  const Image first{1, 1, {Pixel{9, 8, 7, 128}}};
+  REQUIRE(driver.edit_pinned(*root, PixelPoint{0, 0}, first,
+                             ImageComposition::AlphaBlend));
+  driver.draw_text(2, 3, "meter text", Rgb{1, 2, 3}, Rgb{4, 5, 6}, Attr::None);
+  const auto other =
+      driver.pin_image(tfsupport::solid(3, 2, Pixel{3, 2, 1, 255}));
+  REQUIRE(other);
+  REQUIRE(other->id != root->id);
+  const auto second = tfsupport::solid(2, 2, Pixel{7, 8, 9, 255});
+  REQUIRE(driver.edit_pinned(*root, PixelPoint{2, 2}, second,
+                             ImageComposition::Overwrite));
+  driver.flush();
+
+  const auto commands = tfsupport::apcs(wire);
+  REQUIRE(commands.size() == 3);
+  CHECK(tfsupport::key_value(commands[0], "a") == "f");
+  CHECK(tfsupport::key_value(commands[0], "i") == std::to_string(root->id));
+  CHECK(tfsupport::key_value(commands[1], "a") == "t");
+  CHECK(tfsupport::key_value(commands[1], "i") == std::to_string(other->id));
+  CHECK(tfsupport::key_value(commands[2], "a") == "f");
+  CHECK(tfsupport::key_value(commands[2], "i") == std::to_string(root->id));
+  REQUIRE(wire.find("meter text") != std::string::npos);
+
+  const auto apc_bytes = [](const tfsupport::Apc& command) {
+    REQUIRE(command.has_payload);
+    // ESC _ G, key list, semicolon, data, ESC backslash.
+    return command.keys.size() + command.payload.size() + 6;
+  };
+  const auto edit_bytes = apc_bytes(commands[0]) + apc_bytes(commands[2]);
+  const auto transmit_bytes = apc_bytes(commands[1]);
+  REQUIRE(wire.size() > edit_bytes + transmit_bytes);
+  const auto cell_bytes = wire.size() - edit_bytes - transmit_bytes;
+
+  const auto frame = driver.last_frame_bytes();
+  CHECK(frame.image_edit == edit_bytes);
+  CHECK(frame.image_transmit == transmit_bytes);
+  CHECK(frame.cells == cell_bytes);
+  const auto cumulative = driver.total_bytes();
+  CHECK(cumulative.image_edit == edit_bytes);
+  CHECK(cumulative.image_transmit == root_bytes + transmit_bytes);
+  CHECK(cumulative.cells == cell_bytes);
+}

@@ -93,3 +93,28 @@ TEST_CASE("Image: cropped blend keeps its alignment when both images clip",
       background, background, background,        background};
   CHECK(std::ranges::equal(destination.pixels(), expected));
 }
+
+TEST_CASE("Image: self-blend keeps the clipped crop aligned without smearing",
+          "[image][failure][mutation-boundary]") {
+  Image image{3, 3,
+              std::vector<Pixel>{{0, 0, 0, 128},
+                                 {30, 0, 0, 128},
+                                 {60, 0, 0, 128},
+                                 {90, 0, 0, 128},
+                                 {120, 0, 0, 128},
+                                 {150, 0, 0, 128},
+                                 {180, 0, 0, 128},
+                                 {210, 0, 0, 128},
+                                 {240, 0, 0, 128}}};
+
+  // Clipping one row and column from the source shifts its paste to (1, 1).
+  // The last composite still reads the original pixel at (1, 1).
+  image.blend(image, Rect{-1, -1, 3, 3}, 0, 0);
+
+  const Pixel expected[] = {
+      {0, 0, 0, 128},   {30, 0, 0, 128},  {60, 0, 0, 128},
+      {90, 0, 0, 128},  {40, 0, 0, 192},  {70, 0, 0, 192},
+      {180, 0, 0, 128}, {130, 0, 0, 192}, {160, 0, 0, 192},
+  };
+  CHECK(std::ranges::equal(image.pixels(), expected));
+}
