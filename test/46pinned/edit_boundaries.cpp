@@ -81,6 +81,48 @@ TEST_CASE("pinned: either axis independently refuses a partial-edit overrun",
   }
 }
 
+TEST_CASE("pinned: a refused encoded edit preserves the resident content",
+          "[pinned][kitty][edit][failure]") {
+  KittyDriver driver;
+  std::string wire;
+  driver.set_output(&wire);
+  const auto original = tfsupport::solid(4, 3, Pixel{1, 2, 3, 255});
+  const auto pin = driver.pin_image(original);
+  REQUIRE(pin);
+  constexpr Rect placement{1, 2, 2, 2};
+  REQUIRE(driver.draw_pinned(placement, *pin));
+  driver.flush();
+  const auto paid = driver.total_bytes();
+  REQUIRE(paid.image_transmit > 0);
+  REQUIRE(paid.image_edit > 0);
+  REQUIRE(paid.total() == wire.size());
+  const auto status = driver.pinned_image_status(*pin);
+  const auto resident = driver.residency();
+  wire.clear();
+
+  const std::vector<std::byte> bytes(6, std::byte{0x2a});
+  const EncodedImage block{ImageFormat::Rgb24, bytes, Extent{1, 2}};
+  const auto refused = driver.edit_pinned(*pin, PixelPoint{3, 2}, block,
+                                          ImageComposition::Overwrite);
+  REQUIRE_FALSE(refused);
+  CHECK(refused.error().severity == Severity::Warning);
+  CHECK(refused.error().message ==
+        "edit_pinned: 1x2 block at 3,2 is outside the pinned 4x3 image");
+
+  // Replacement in the same frame sees any content change staged by the edit.
+  REQUIRE(driver.replace_pinned(*pin, original));
+  REQUIRE(driver.retain_pinned(placement, *pin));
+  driver.flush();
+  CHECK(wire.empty());
+  CHECK(driver.last_frame_bytes().total() == 0);
+  CHECK(driver.pinned_image_status(*pin) == status);
+  CHECK(driver.residency() == resident);
+  const auto cumulative = driver.total_bytes();
+  CHECK(cumulative.cells == paid.cells);
+  CHECK(cumulative.image_transmit == paid.image_transmit);
+  CHECK(cumulative.image_edit == paid.image_edit);
+}
+
 TEST_CASE("pinned: a partial edit meters only its APC after preceding text",
           "[pinned][kitty][edit][bytes][mutation-boundary]") {
   KittyDriver driver;

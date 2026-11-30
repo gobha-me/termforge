@@ -237,6 +237,19 @@ TEST_CASE("gen_gradient: every refused dimension preserves its output",
   REQUIRE_FALSE(gen_gradient::parse_dimension("1", nullptr));
 }
 
+TEST_CASE("gen_gradient: negative dimensions cannot wrap to valid endpoints",
+          "[gen_gradient][boundary][failure]") {
+  constexpr auto largest = std::numeric_limits<unsigned long>::max();
+  // Unsigned conversion can turn these magnitudes into 1 and 4096.
+  for (const auto magnitude : {largest, largest - 4095UL}) {
+    const auto input = "-" + std::to_string(magnitude);
+    CAPTURE(input);
+    std::uint32_t value = 99;
+    CHECK_FALSE(gen_gradient::parse_dimension(input.c_str(), &value));
+    CHECK(value == 99);
+  }
+}
+
 TEST_CASE("gen_gradient: maximum-width and maximum-height strips are complete",
           "[gen_gradient][boundary]") {
   struct Strip {

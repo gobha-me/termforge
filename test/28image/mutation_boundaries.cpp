@@ -118,3 +118,19 @@ TEST_CASE("Image: self-blend keeps the clipped crop aligned without smearing",
   };
   CHECK(std::ranges::equal(image.pixels(), expected));
 }
+
+TEST_CASE("Image: fill clips the right and bottom edges",
+          "[image][failure][mutation-boundary]") {
+  constexpr Pixel background{1, 2, 3, 255};
+  constexpr Pixel mark{4, 5, 6, 7};
+  Image image{4, 3, std::vector<Pixel>(12, background)};
+
+  image.fill(Rect{2, 1, 4, 5}, mark);
+
+  const Pixel expected[] = {
+      background, background, background, background, // y = 0
+      background, background, mark,       mark,       // y = 1
+      background, background, mark,       mark,       // y = 2
+  };
+  CHECK(std::ranges::equal(image.pixels(), expected));
+}
