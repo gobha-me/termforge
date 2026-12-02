@@ -13,6 +13,15 @@ target_include_directories(75gengradient-test
   PRIVATE ${PROJECT_SOURCE_DIR}/tools
 )
 
+if (${PROJECT_NAME}_TOOLS)
+  add_test(NAME gen-gradient-negative-dimensions
+    COMMAND ${CMAKE_COMMAND}
+      "-DPROGRAM=$<TARGET_FILE:gen_gradient>"
+      "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/negative-dimensions"
+      -P "${CMAKE_CURRENT_LIST_DIR}/assert_negative_dimensions.cmake"
+  )
+endif ()
+
 target_link_libraries(75gengradient-test
   PRIVATE Catch2::Catch2
   PRIVATE ${PROJECT_NAME}::lib
