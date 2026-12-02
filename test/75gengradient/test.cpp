@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 
 #include "gen_gradient.hpp"
@@ -129,12 +130,15 @@ TEST_CASE("gen_gradient: normal-size gradient round-trips",
 
 TEST_CASE("gen_gradient: parse_dimension rejects junk without writing",
           "[gen_gradient][failure]") {
+  const char* const invalid[] = {"", " \t", "0", "4097", "12x", "1 ", "-1"};
+  for (const auto* input : invalid) {
+    CAPTURE(input);
+    std::uint32_t dimension = 99;
+    CHECK_FALSE(gen_gradient::parse_dimension(input, &dimension));
+    CHECK(dimension == 99);
+  }
+
   std::uint32_t v = 99;
-  REQUIRE_FALSE(gen_gradient::parse_dimension("", &v));
-  REQUIRE_FALSE(gen_gradient::parse_dimension("0", &v));
-  REQUIRE_FALSE(gen_gradient::parse_dimension("4097", &v));
-  REQUIRE_FALSE(gen_gradient::parse_dimension("12x", &v));
-  REQUIRE_FALSE(gen_gradient::parse_dimension("-1", &v));
   REQUIRE(gen_gradient::parse_dimension("64", &v));
   REQUIRE(v == 64);
 
@@ -146,6 +150,42 @@ TEST_CASE("gen_gradient: parse_dimension rejects junk without writing",
   REQUIRE_FALSE(fs::exists(tmp.path));
   REQUIRE_FALSE(gen_gradient::write_file(tmp.c_str(), 4097, 4));
   REQUIRE_FALSE(fs::exists(tmp.path));
+}
+
+TEST_CASE("gen_gradient: wrapping negatives leave dimensions untouched",
+          "[gen_gradient][boundary][failure]") {
+  constexpr auto maximum = std::numeric_limits<unsigned long>::max();
+  // These magnitudes would wrap to 1 and 4096 under unsigned conversion.
+  constexpr unsigned long magnitudes[] = {maximum, maximum - 4095UL};
+  const char* const prefixes[] = {"",   " ",  "\t", "\n",
+                                  "\v", "\f", "\r", " \t "};
+
+  for (const auto* prefix : prefixes) {
+    for (const auto magnitude : magnitudes) {
+      CAPTURE(prefix, magnitude);
+      const auto input = std::string{prefix} + '-' + std::to_string(magnitude);
+      std::uint32_t dimension = 99;
+      CHECK_FALSE(gen_gradient::parse_dimension(input.c_str(), &dimension));
+      CHECK(dimension == 99);
+    }
+  }
+}
+
+TEST_CASE("gen_gradient: parse_dimension accepts both inclusive limits",
+          "[gen_gradient][boundary]") {
+  struct Limit {
+    const char* input;
+    std::uint32_t expected;
+  };
+  constexpr Limit limits[] = {
+      {"1", 1}, {"4096", 4096}, {" \t+1", 1}, {"\n4096", 4096}};
+
+  for (const auto& limit : limits) {
+    CAPTURE(limit.input);
+    std::uint32_t dimension = 99;
+    REQUIRE(gen_gradient::parse_dimension(limit.input, &dimension));
+    CHECK(dimension == limit.expected);
+  }
 }
 
 TEST_CASE("gen_gradient: unopenable target reports failure, creates nothing",
