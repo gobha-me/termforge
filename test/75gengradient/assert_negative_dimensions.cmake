@@ -22,9 +22,24 @@ endfunction ()
 file(MAKE_DIRECTORY "${TEST_DIR}")
 set(existing "${TEST_DIR}/existing.rgba")
 set(absent "${TEST_DIR}/absent.rgba")
-file(WRITE "${existing}" "original asset contents\n")
+file(REMOVE "${existing}" "${absent}")
+
+execute_process(
+  COMMAND "${PROGRAM}" "${existing}" 1 4096
+  RESULT_VARIABLE result
+  ERROR_VARIABLE stderr
+)
+if (NOT result STREQUAL "0" OR NOT EXISTS "${existing}")
+  message(FATAL_ERROR "Expected a 1x4096 output file and exit 0, got ${result}:\n${stderr}")
+endif ()
+
+# The first eight bytes encode the little-endian width and height.
+file(READ "${existing}" header LIMIT 8 HEX)
+file(SIZE "${existing}" size)
+if (NOT header STREQUAL "0100000000100000" OR NOT size EQUAL 16392)
+  message(FATAL_ERROR "Expected a 1x4096 RGBA file, got header ${header} and ${size} bytes")
+endif ()
 file(SHA256 "${existing}" original_hash)
-file(REMOVE "${absent}")
 
 expect_invalid_dimension(height "${existing}" 3 " -${ulong_max}")
 file(SHA256 "${existing}" actual_hash)

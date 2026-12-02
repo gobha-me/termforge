@@ -130,12 +130,15 @@ TEST_CASE("gen_gradient: normal-size gradient round-trips",
 
 TEST_CASE("gen_gradient: parse_dimension rejects junk without writing",
           "[gen_gradient][failure]") {
+  const char* const invalid[] = {"", " \t", "0", "4097", "12x", "1 ", "-1"};
+  for (const auto* input : invalid) {
+    CAPTURE(input);
+    std::uint32_t dimension = 99;
+    CHECK_FALSE(gen_gradient::parse_dimension(input, &dimension));
+    CHECK(dimension == 99);
+  }
+
   std::uint32_t v = 99;
-  REQUIRE_FALSE(gen_gradient::parse_dimension("", &v));
-  REQUIRE_FALSE(gen_gradient::parse_dimension("0", &v));
-  REQUIRE_FALSE(gen_gradient::parse_dimension("4097", &v));
-  REQUIRE_FALSE(gen_gradient::parse_dimension("12x", &v));
-  REQUIRE_FALSE(gen_gradient::parse_dimension("-1", &v));
   REQUIRE(gen_gradient::parse_dimension("64", &v));
   REQUIRE(v == 64);
 
