@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 #include "termforge/core/types.hpp"
@@ -217,4 +218,39 @@ TEST_CASE("Image: trimming a crop can move the entire paste out of bounds",
   blended.blend(source, crop, 0, 0);
   CHECK(std::ranges::equal(copied.pixels(), expected));
   CHECK(std::ranges::equal(blended.pixels(), expected));
+}
+
+TEST_CASE("Image: trimming a distant crop can move the paste into view",
+          "[image][boundary]") {
+  constexpr auto min = std::numeric_limits<int>::min();
+  constexpr auto max = std::numeric_limits<int>::max();
+  constexpr Pixel background{0, 0, 0, 255};
+  constexpr Pixel transparent{9, 8, 7, 0};
+  constexpr Pixel half_red{255, 0, 0, 128};
+  constexpr Pixel green{0, 255, 0, 255};
+  constexpr Pixel blue{0, 0, 255, 255};
+  constexpr Pixel excluded{255, 255, 255, 255};
+  const Image source{3,
+                     3,
+                     {transparent, half_red, excluded, green, blue, excluded,
+                      excluded, excluded, excluded}};
+  Image copied{3, 3, std::vector<Pixel>(9, background)};
+  Image blended = copied;
+
+  // The crop ends at (2, 2). Trimming its negative origin shifts the paste
+  // into view at (1, 1), leaving the source's last row and column out.
+  constexpr Rect crop{min + 3, min + 3, max, max};
+  copied.blit(source, crop, min + 4, min + 4);
+  blended.blend(source, crop, min + 4, min + 4);
+
+  const Pixel expected_copy[] = {
+      background, background, background, background, transparent,
+      half_red,   background, green,      blue,
+  };
+  const Pixel expected_blend[] = {
+      background,       background, background, background, background,
+      {128, 0, 0, 255}, background, green,      blue,
+  };
+  CHECK(std::ranges::equal(copied.pixels(), expected_copy));
+  CHECK(std::ranges::equal(blended.pixels(), expected_blend));
 }

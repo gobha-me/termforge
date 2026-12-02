@@ -62,6 +62,16 @@ cmp "$strip_expected" "$strip"
 printf '%b' '\x01\x00\x00\x00\x01\x00\x00\x00\xff\x00\x00\xff' >"$strip_expected"
 cmp "$strip_expected" "$strip"
 
+edge="$scratch/edge.rgba"
+edge_expected="$scratch/edge-expected.rgba"
+"$generator" "$edge" 2 4096
+printf '%b' '\x02\x00\x00\x00\x00\x10\x00\x00' >"$edge_expected"
+head -c 8 "$edge" | cmp "$edge_expected" -
+[[ $(wc -c <"$edge") -eq 32776 ]]
+# Both columns on each of the last two rows must share the same blue value.
+printf '%b' '\xff\x00\xfe\xff\x00\xff\xfe\xff\xff\x00\xff\xff\x00\xff\xff\xff' >"$edge_expected"
+tail -c 16 "$edge" | cmp "$edge_expected" -
+
 absent="$scratch/absent.rgba"
 expect_failure 'error: invalid width' "$absent" 0 2
 if [[ -e $absent ]]; then
@@ -70,6 +80,8 @@ if [[ -e $absent ]]; then
 fi
 
 expect_failure 'error: invalid height' "$asset" 3 2junk
+cmp "$expected" "$asset"
+expect_failure 'error: invalid height' "$asset" 3 4097
 cmp "$expected" "$asset"
 
 # Narrowing these before validation would yield the valid endpoints 1 and 4096.
@@ -97,7 +109,17 @@ fi
 "$generator" "$partial" 3 2
 cmp "$expected" "$partial"
 
-# strtoul can turn this negative height into 1 even with leading whitespace.
-wrapped_height=" -$(getconf ULONG_MAX)"
-expect_failure 'error: invalid height' "$asset" 3 "$wrapped_height"
+# Unsigned conversion can turn a negative magnitude into a valid dimension.
+# Check both argument positions, even if one failure leaves an artifact.
+wrap_magnitude=$(getconf ULONG_MAX)
+wrapped_width=$'\t-'"$wrap_magnitude"
+wrapped_height=" -$wrap_magnitude"
+wrap_failed=0
+expect_failure 'error: invalid width' "$absent" "$wrapped_width" 2 || wrap_failed=1
+if [[ -e $absent ]]; then
+  printf 'Negative width created %s\n' "$absent" >&2
+  wrap_failed=1
+fi
+expect_failure 'error: invalid height' "$asset" 3 "$wrapped_height" || wrap_failed=1
 cmp "$expected" "$asset"
+[[ $wrap_failed -eq 0 ]]

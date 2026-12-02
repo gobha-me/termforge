@@ -365,3 +365,60 @@ TEST_CASE("pinned: partial edit metering at the Kitty chunk limit",
     }
   }
 }
+
+TEST_CASE("pinned: root replacement and partial edit use different meters",
+          "[pinned][kitty][edit][bytes]") {
+  KittyDriver driver;
+  std::string wire;
+  driver.set_output(&wire);
+  const auto pin =
+      driver.pin_image(tfsupport::solid(3, 2, Pixel{1, 2, 3, 255}));
+  REQUIRE(pin);
+  driver.flush();
+  const auto initial_bytes = wire.size();
+  REQUIRE(initial_bytes > 0);
+  wire.clear();
+
+  const auto replacement = tfsupport::solid(3, 2, Pixel{4, 5, 6, 255});
+  const Image block{1, 1, {Pixel{9, 8, 7, 128}}};
+  REQUIRE(driver.replace_pinned(*pin, replacement));
+  REQUIRE(driver.edit_pinned(*pin, PixelPoint{2, 1}, block,
+                             ImageComposition::AlphaBlend));
+  driver.flush();
+
+  const auto commands = tfsupport::apcs(wire);
+  REQUIRE(commands.size() == 2);
+  for (const auto& command : commands) {
+    REQUIRE(command.has_payload);
+    CHECK(tfsupport::key_value(command, "a") == "f");
+    CHECK(tfsupport::key_value(command, "i") == std::to_string(pin->id));
+    CHECK(tfsupport::key_value(command, "r") == "1");
+  }
+  CHECK(tfsupport::key_value(commands[0], "s") == "3");
+  CHECK(tfsupport::key_value(commands[0], "v") == "2");
+  CHECK_FALSE(tfsupport::has_key(commands[0], "x"));
+  CHECK_FALSE(tfsupport::has_key(commands[0], "y"));
+  CHECK(tfsupport::key_value(commands[1], "s") == "1");
+  CHECK(tfsupport::key_value(commands[1], "v") == "1");
+  CHECK(tfsupport::key_value(commands[1], "x") == "2");
+  CHECK(tfsupport::key_value(commands[1], "y") == "1");
+  CHECK(tfsupport::b64_decode(commands[1].payload) ==
+        std::vector<std::byte>{std::byte{9}, std::byte{8}, std::byte{7},
+                               std::byte{128}});
+
+  REQUIRE(wire.starts_with("\033_G"));
+  const auto replacement_end = wire.find("\033\\");
+  REQUIRE(replacement_end != std::string::npos);
+  const auto replacement_bytes = replacement_end + 2;
+  REQUIRE(wire.find("\033_G", replacement_bytes) == replacement_bytes);
+  REQUIRE(wire.find("\033\\", replacement_bytes) == wire.size() - 2);
+  const auto edit_bytes = wire.size() - replacement_bytes;
+  const auto frame = driver.last_frame_bytes();
+  CHECK(frame.image_transmit == replacement_bytes);
+  CHECK(frame.image_edit == edit_bytes);
+  CHECK(frame.cells == 0);
+  const auto cumulative = driver.total_bytes();
+  CHECK(cumulative.image_transmit == initial_bytes + replacement_bytes);
+  CHECK(cumulative.image_edit == edit_bytes);
+  CHECK(cumulative.cells == 0);
+}
