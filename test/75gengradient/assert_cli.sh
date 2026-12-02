@@ -20,6 +20,7 @@ expect_failure() {
 
 asset="$scratch/gradient.rgba"
 expected="$scratch/expected.rgba"
+expect_failure 'usage:'
 "$generator" "$asset" 3 2
 
 # Little-endian 3x2 header followed by two rows of straight RGBA pixels.
@@ -28,6 +29,19 @@ printf '%b' \
   '\xff\x00\x00\xff\x80\x7f\x00\xff\x00\xff\x00\xff' \
   '\xff\x00\xff\xff\x80\x7f\xff\xff\x00\xff\xff\xff' >"$expected"
 cmp "$expected" "$asset"
+
+defaults="$scratch/defaults.rgba"
+default_header="$scratch/default-header.rgba"
+"$generator" "$defaults"
+printf '%b' '\x40\x00\x00\x00\x40\x00\x00\x00' >"$default_header"
+head -c 8 "$defaults" | cmp "$default_header" -
+[[ $(wc -c <"$defaults") -eq 16392 ]]
+
+# Supplying only width must retain the default height.
+"$generator" "$defaults" 1
+printf '%b' '\x01\x00\x00\x00\x40\x00\x00\x00' >"$default_header"
+head -c 8 "$defaults" | cmp "$default_header" -
+[[ $(wc -c <"$defaults") -eq 264 ]]
 
 strip="$scratch/strip.rgba"
 strip_expected="$scratch/expected-strip.rgba"

@@ -191,3 +191,30 @@ TEST_CASE("Image: a blit clipped on both images copies straight RGBA",
   };
   CHECK(std::ranges::equal(destination.pixels(), expected));
 }
+
+TEST_CASE("Image: trimming a crop can move the entire paste out of bounds",
+          "[image][failure]") {
+  constexpr Pixel background{1, 2, 3, 255};
+  constexpr Pixel top{10, 11, 12, 255};
+  constexpr Pixel bottom{20, 21, 22, 255};
+  const Image source{2, 2, {top, {30, 31, 32, 255}, bottom, {40, 41, 42, 255}}};
+  const Pixel untouched[] = {background, background, background,
+                             background, background, background};
+  Image copied{3, 2, std::vector<Pixel>(6, background)};
+  Image blended = copied;
+  constexpr Rect crop{-2, 0, 4, 2};
+
+  // Source clipping moves the paste from x = 1 to x = 3.
+  copied.blit(source, crop, 1, 0);
+  blended.blend(source, crop, 1, 0);
+  CHECK(std::ranges::equal(copied.pixels(), untouched));
+  CHECK(std::ranges::equal(blended.pixels(), untouched));
+
+  // One column to the left leaves exactly the first source column visible.
+  const Pixel expected[] = {background, background, top,
+                            background, background, bottom};
+  copied.blit(source, crop, 0, 0);
+  blended.blend(source, crop, 0, 0);
+  CHECK(std::ranges::equal(copied.pixels(), expected));
+  CHECK(std::ranges::equal(blended.pixels(), expected));
+}

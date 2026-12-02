@@ -123,6 +123,56 @@ TEST_CASE("pinned: a refused encoded edit preserves the resident content",
   CHECK(cumulative.image_edit == paid.image_edit);
 }
 
+TEST_CASE("pinned: an out-of-bounds opaque edit leaves no reply pending",
+          "[pinned][kitty][edit][failure][reply]") {
+  KittyDriver driver;
+  std::string wire;
+  driver.set_output(&wire);
+  const auto pin =
+      driver.pin_image(tfsupport::solid(4, 3, Pixel{1, 2, 3, 255}));
+  REQUIRE(pin);
+  driver.flush();
+  const auto before = driver.pinned_image_status(*pin);
+  REQUIRE(before.content_ready);
+  REQUIRE_FALSE(before.update_pending);
+  wire.clear();
+
+  // Opaque payloads are passed through to the terminal for decoding.
+  const std::vector payload{std::byte{0x89}, std::byte{0x50}, std::byte{0x4e}};
+  const EncodedImage block{ImageFormat::Png, payload, Extent{2, 2}};
+  const auto refused = driver.edit_pinned(*pin, PixelPoint{3, 1}, block,
+                                          ImageComposition::AlphaBlend);
+  REQUIRE_FALSE(refused);
+  CHECK(refused.error().severity == Severity::Warning);
+  CHECK(driver.pinned_image_status(*pin) == before);
+
+  // The block fits exactly at (2, 1) and can be queued in the same frame.
+  REQUIRE(driver.edit_pinned(*pin, PixelPoint{2, 1}, block,
+                             ImageComposition::AlphaBlend));
+  driver.flush();
+  const auto commands = tfsupport::apcs(wire);
+  REQUIRE(commands.size() == 1);
+  CHECK(tfsupport::key_value(commands[0], "a") == "f");
+  CHECK(tfsupport::key_value(commands[0], "i") == std::to_string(pin->id));
+  CHECK(tfsupport::key_value(commands[0], "x") == "2");
+  CHECK(tfsupport::key_value(commands[0], "y") == "1");
+  CHECK(tfsupport::key_value(commands[0], "q") == "0");
+  CHECK(tfsupport::reassemble(wire) == payload);
+  const auto metered = driver.last_frame_bytes();
+  CHECK(metered.image_edit == wire.size());
+  CHECK(metered.image_transmit == 0);
+  CHECK(metered.cells == 0);
+  const auto pending = driver.pinned_image_status(*pin);
+  CHECK(pending.update_pending);
+  CHECK(pending.content_revision == before.content_revision);
+
+  driver.consume_reply(TerminalReply{pin->id, std::nullopt, "OK"});
+  const auto accepted = driver.pinned_image_status(*pin);
+  CHECK_FALSE(accepted.update_pending);
+  CHECK(accepted.content_ready);
+  CHECK(accepted.content_revision == before.content_revision + 1);
+}
+
 TEST_CASE("pinned: a partial edit meters only its APC after preceding text",
           "[pinned][kitty][edit][bytes][mutation-boundary]") {
   KittyDriver driver;
