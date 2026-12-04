@@ -109,6 +109,21 @@ fi
 "$generator" "$partial" 3 2
 cmp "$expected" "$partial"
 
+# Fail while rewriting an existing asset with a small, buffered image.
+rewrite="$scratch/rewrite.rgba"
+cp "$asset" "$rewrite"
+(
+  trap '' XFSZ
+  ulimit -f 1
+  expect_failure 'error: failed to write' "$rewrite" 17 17
+)
+# An intact previous asset is safe to keep. A partially rewritten file is not.
+if [[ -e $rewrite ]]; then
+  cmp "$expected" "$rewrite"
+fi
+"$generator" "$rewrite" 3 2
+cmp "$expected" "$rewrite"
+
 # Unsigned conversion can turn a negative magnitude into a valid dimension.
 # Check both argument positions, even if one failure leaves an artifact.
 wrap_magnitude=$(getconf ULONG_MAX)

@@ -123,7 +123,7 @@ TEST_CASE("pinned: a refused encoded edit preserves the resident content",
   CHECK(cumulative.image_edit == paid.image_edit);
 }
 
-TEST_CASE("pinned: an out-of-bounds opaque edit leaves no reply pending",
+TEST_CASE("pinned: an opaque edit can retry after bounds and terminal refusal",
           "[pinned][kitty][edit][failure][reply]") {
   KittyDriver driver;
   std::string wire;
@@ -135,6 +135,8 @@ TEST_CASE("pinned: an out-of-bounds opaque edit leaves no reply pending",
   const auto before = driver.pinned_image_status(*pin);
   REQUIRE(before.content_ready);
   REQUIRE_FALSE(before.update_pending);
+  const auto resident = driver.residency();
+  REQUIRE(resident == ImageResidency{0, 1, 48});
   wire.clear();
 
   // Opaque payloads are passed through to the terminal for decoding.
@@ -166,11 +168,32 @@ TEST_CASE("pinned: an out-of-bounds opaque edit leaves no reply pending",
   CHECK(pending.update_pending);
   CHECK(pending.content_revision == before.content_revision);
 
+  // A terminal rejection rolls back content and residency after the bytes
+  // were sent. The next attempt must send the complete edit again.
+  const auto first_edit = wire;
+  driver.consume_reply(TerminalReply{pin->id, std::nullopt, "EINVAL"});
+  const auto events = driver.take_driver_events();
+  REQUIRE(events.size() == 1);
+  CHECK(events.front().severity == Severity::Warning);
+  CHECK(driver.pinned_image_status(*pin) == before);
+  CHECK(driver.residency() == resident);
+  CHECK(driver.total_bytes().image_edit == first_edit.size());
+
+  wire.clear();
+  REQUIRE(driver.edit_pinned(*pin, PixelPoint{2, 1}, block,
+                             ImageComposition::AlphaBlend));
+  driver.flush();
+  CHECK(wire == first_edit);
+  CHECK(driver.last_frame_bytes().image_edit == wire.size());
+  CHECK(driver.total_bytes().image_edit == first_edit.size() + wire.size());
+  CHECK(driver.pinned_image_status(*pin).update_pending);
+
   driver.consume_reply(TerminalReply{pin->id, std::nullopt, "OK"});
   const auto accepted = driver.pinned_image_status(*pin);
   CHECK_FALSE(accepted.update_pending);
   CHECK(accepted.content_ready);
   CHECK(accepted.content_revision == before.content_revision + 1);
+  CHECK(driver.residency() == ImageResidency{0, 1, 51});
 }
 
 TEST_CASE("pinned: a partial edit meters only its APC after preceding text",

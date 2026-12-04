@@ -163,6 +163,34 @@ TEST_CASE("Image: fill clips the right and bottom edges",
   CHECK(std::ranges::equal(image.pixels(), expected));
 }
 
+TEST_CASE("Image: a clipped slice owns the surviving pixels in row order",
+          "[image][failure][mutation-boundary]") {
+  constexpr Pixel first{5, 6, 7, 0};
+  constexpr Pixel middle{8, 9, 10, 128};
+  constexpr Pixel last{11, 12, 13, 255};
+  constexpr Pixel second_row_first{14, 15, 16, 255};
+  constexpr Pixel second_row_middle{17, 18, 19, 128};
+  constexpr Pixel second_row_last{20, 21, 22, 0};
+  constexpr Pixel outside{1, 2, 3, 255};
+  const Image source{4,
+                     3,
+                     {outside, outside, outside, outside, outside, first,
+                      middle, last, outside, second_row_first,
+                      second_row_middle, second_row_last}};
+
+  // Only the bottom-right 3x2 pixels survive the crop.
+  auto slice = source.sub(Rect{1, 1, 5, 4});
+  REQUIRE(slice.width() == 3);
+  REQUIRE(slice.height() == 2);
+  const Pixel expected[] = {
+      first,          middle, last, second_row_first, second_row_middle,
+      second_row_last};
+  CHECK(std::ranges::equal(slice.pixels(), expected));
+
+  slice.at(0, 0) = Pixel{23, 24, 25, 255};
+  CHECK(source.at(1, 1) == first);
+}
+
 TEST_CASE("Image: a blit clipped on both images copies straight RGBA",
           "[image][failure]") {
   constexpr Pixel background{1, 2, 3, 255};
