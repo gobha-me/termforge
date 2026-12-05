@@ -23,6 +23,16 @@ auto first_key(std::deque<Event>& ev) -> KeyEvent {
   REQUIRE(k != nullptr);
   return *k;
 }
+
+auto check_plain_key(const Event& event, Key key) -> void {
+  const auto* k = std::get_if<KeyEvent>(&event);
+  REQUIRE(k != nullptr);
+  CHECK(k->key == key);
+  CHECK_FALSE(k->ctrl);
+  CHECK_FALSE(k->alt);
+  CHECK_FALSE(k->shift);
+  CHECK(k->action == KeyAction::Press);
+}
 } // namespace
 
 TEST_CASE("Input: plain ASCII chars decode", "[input]") {
@@ -273,17 +283,41 @@ TEST_CASE("Input: high-bit kitty reply status is rejected as non-ASCII",
         std::string::npos);
 }
 
-TEST_CASE("Input: a new APC cannot complete a held user Escape",
+TEST_CASE("Input: Escape before a Kitty reply survives every feed boundary",
           "[input][kitty-reply][failure]") {
-  Input in;
-  in.feed("\033");
-  REQUIRE(in.esc_pending());
+  constexpr std::string_view bytes{"\033\033_Gi=42;OK\033\\"};
+  // A split after the first byte, splits inside the APC (including ST),
+  // and the unsplit read must all yield the same key and reply.
+  for (std::size_t split = 1; split <= bytes.size(); ++split) {
+    CAPTURE(split);
+    Input in;
+    in.feed(bytes.substr(0, split));
+    if (split == 1) {
+      CHECK(in.esc_pending());
+      CHECK(in.poll().empty());
+    }
+    if (split < bytes.size()) {
+      CHECK(in.poll_replies().empty());
+      in.feed(bytes.substr(split));
+    }
+    CHECK_FALSE(in.esc_pending());
 
-  in.feed("\033_Gi=42;OK\033\\");
-  const auto events = in.poll();
-  REQUIRE(events.size() == 1);
-  CHECK(std::get<KeyEvent>(events.front()).key == Key::Escape);
-  REQUIRE(in.poll_replies().size() == 1);
+    const auto events = in.poll();
+    REQUIRE(events.size() == 1);
+    check_plain_key(events.front(), Key::Escape);
+
+    const auto replies = in.poll_replies();
+    REQUIRE(replies.size() == 1);
+    const auto* reply = std::get_if<TerminalReply>(&replies.front());
+    REQUIRE(reply != nullptr);
+    CHECK(reply->image_id == 42);
+    CHECK_FALSE(reply->placement_id.has_value());
+    CHECK(reply->status == "OK");
+
+    in.flush();
+    CHECK(in.poll().empty());
+    CHECK(in.poll_replies().empty());
+  }
 }
 
 TEST_CASE("Input: malformed kitty replies cannot fabricate keypresses",
@@ -358,6 +392,62 @@ TEST_CASE("Input: escape sequences still decode (not mistaken for lone ESC)",
   in2.flush();
   auto ev2 = in2.poll(); // lone ESC flushed as Escape
   REQUIRE(!ev2.empty());
+}
+
+TEST_CASE("Input: Escape before a CSI or SS3 key survives every feed boundary",
+          "[input][failure]") {
+  for (const std::string_view bytes : {"\033\033[A", "\033\033OA"}) {
+    for (std::size_t split = 1; split <= bytes.size(); ++split) {
+      CAPTURE(bytes, split);
+      Input in;
+      in.feed(bytes.substr(0, split));
+      if (split == 1) {
+        CHECK(in.esc_pending());
+        CHECK(in.poll().empty());
+      }
+      if (split < bytes.size()) in.feed(bytes.substr(split));
+      CHECK_FALSE(in.esc_pending());
+
+      const auto events = in.poll();
+      REQUIRE(events.size() == 2);
+      check_plain_key(events[0], Key::Escape);
+      check_plain_key(events[1], Key::Up);
+
+      in.flush();
+      CHECK(in.poll().empty());
+      CHECK(in.poll_replies().empty());
+    }
+  }
+}
+
+TEST_CASE("Input: consecutive Escapes leave only the trailing one pending",
+          "[input][failure][flush]") {
+  constexpr std::string_view bytes{"\033\033"};
+  for (std::size_t split = 1; split <= bytes.size(); ++split) {
+    CAPTURE(split);
+    Input in;
+    in.feed(bytes.substr(0, split));
+    if (split == 1) {
+      CHECK(in.esc_pending());
+      CHECK(in.poll().empty());
+      in.feed(bytes.substr(split));
+    }
+
+    REQUIRE(in.esc_pending());
+    const auto before_flush = in.poll();
+    REQUIRE(before_flush.size() == 1);
+    check_plain_key(before_flush.front(), Key::Escape);
+
+    in.flush();
+    const auto after_flush = in.poll();
+    REQUIRE(after_flush.size() == 1);
+    check_plain_key(after_flush.front(), Key::Escape);
+    CHECK_FALSE(in.esc_pending());
+
+    in.flush();
+    CHECK(in.poll().empty());
+    CHECK(in.poll_replies().empty());
+  }
 }
 
 TEST_CASE("Input: resize event is pushed", "[input]") {
@@ -665,6 +755,32 @@ TEST_CASE("Input: legacy Alt+UTF-8 across fragmented feeds",
   k = first_key(ev);
   REQUIRE(k.ch == U'z');
   REQUIRE_FALSE(k.alt);
+}
+
+TEST_CASE("Input: Escape before Alt+UTF-8 preserves the Alt key",
+          "[input][alt][legacy][fragment]") {
+  constexpr std::string_view bytes{"\033\033\xC3\xA9"}; // Escape, Alt+é
+  for (std::size_t split = 1; split <= bytes.size(); ++split) {
+    CAPTURE(split);
+    Input in;
+    in.feed(bytes.substr(0, split));
+    if (split < bytes.size()) in.feed(bytes.substr(split));
+    in.flush();
+
+    const auto events = in.poll();
+    REQUIRE(events.size() == 2);
+    check_plain_key(events[0], Key::Escape);
+    const auto* alt = std::get_if<KeyEvent>(&events[1]);
+    REQUIRE(alt != nullptr);
+    CHECK(alt->key == Key::Char);
+    CHECK(alt->ch == 0xE9);
+    CHECK(alt->alt);
+    CHECK_FALSE(alt->ctrl);
+    CHECK_FALSE(alt->shift);
+    CHECK(alt->action == KeyAction::Press);
+    CHECK_FALSE(in.esc_pending());
+    CHECK(in.poll_replies().empty());
+  }
 }
 
 TEST_CASE("Input: malformed Alt+UTF-8 resyncs without swallowing the next key",
@@ -1004,6 +1120,26 @@ TEST_CASE("Input: an ESC inside a paste is content, not an Escape key",
   auto* p = std::get_if<PasteEvent>(&ev.front());
   REQUIRE(p != nullptr);
   REQUIRE(p->text == std::string("a\033b"));
+}
+
+TEST_CASE("Input: consecutive ESC bytes in a paste remain literal",
+          "[input][paste][failure]") {
+  constexpr std::string_view bytes{"\033[200~a\033\033b\033[201~"};
+  for (std::size_t split = 1; split <= bytes.size(); ++split) {
+    CAPTURE(split);
+    Input in;
+    in.feed(bytes.substr(0, split));
+    if (split < bytes.size()) in.feed(bytes.substr(split));
+    in.flush();
+
+    const auto events = in.poll();
+    REQUIRE(events.size() == 1);
+    const auto* paste = std::get_if<PasteEvent>(&events.front());
+    REQUIRE(paste != nullptr);
+    CHECK(paste->text == "a\033\033b");
+    CHECK_FALSE(in.esc_pending());
+    CHECK(in.poll_replies().empty());
+  }
 }
 
 TEST_CASE("Input: a paste terminator split across feeds still yields one event",
