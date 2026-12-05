@@ -9,6 +9,8 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
@@ -385,6 +387,38 @@ auto contains(const char* value, const char* needle) -> bool {
          std::string{value}.find(needle) != std::string::npos;
 }
 
+// An injected output can be a pipe or stream socket whose peer has gone away.
+// Suppress only this write's SIGPIPE, without changing the host's disposition
+// or consuming a SIGPIPE that was already pending on the calling thread.
+auto control_write(int fd, const char* data, std::size_t size) -> ssize_t {
+  sigset_t pipe_signal{}, previous{}, pending{};
+  ::sigemptyset(&pipe_signal);
+  ::sigaddset(&pipe_signal, SIGPIPE);
+  const int mask_error = ::pthread_sigmask(SIG_BLOCK, &pipe_signal, &previous);
+  if (mask_error != 0) {
+    errno = mask_error;
+    return -1;
+  }
+
+  // Do not write if we cannot establish which pending signal belongs to the
+  // caller. Restore the mask and report the failure like any other write.
+  const bool pending_known = ::sigpending(&pending) == 0;
+  const ssize_t n = pending_known ? ::write(fd, data, size) : -1;
+  const int write_errno = errno;
+  if (pending_known && ::sigismember(&pending, SIGPIPE) == 0 &&
+      ((n < 0 && write_errno == EPIPE) ||
+       (n > 0 && static_cast<std::size_t>(n) < size))) {
+    // A pipe can also signal on a partial write. A zero-time wait consumes a
+    // newly pending SIGPIPE without blocking if the host ignores the signal.
+    const timespec timeout{};
+    while (::sigtimedwait(&pipe_signal, nullptr, &timeout) < 0 && errno == EINTR) {
+    }
+  }
+  ::pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+  errno = write_errno;
+  return n;
+}
+
 // Escape emission to the terminal's output fd. No-op when `fd` is < 0 (neither
 // stream is a tty — writing control bytes into a redirected file/pipe would
 // corrupt it). Retries EINTR, EAGAIN and short writes so a multi-byte escape
@@ -403,7 +437,7 @@ void emit(int fd, std::string_view seq) {
   const char* p = seq.data();
   std::size_t left = seq.size();
   while (left > 0) {
-    const ssize_t n = ::write(fd, p, left);
+    const ssize_t n = control_write(fd, p, left);
     if (n > 0) {
       p += n;
       left -= static_cast<std::size_t>(n);
