@@ -207,7 +207,8 @@ class Screen {
   mutable std::unordered_map<std::uint64_t, SpillEntry> m_spills;
   // Slots are provisioned at construction/resize, never in draw(). The
   // occupied prefix is kept in increasing token order; a sweep compacts it.
-  // The extra grid's worth of slots amortizes the mark/sweep under repaint.
+  // A fractional grid's worth of spare slots amortizes mark/sweep under
+  // repaint while limiting the cost for screens without prepared spills.
   // Keep the actual vector size (not just reserved capacity) so an ordinary
   // Screen copy retains the same allocation-free insertion guarantee.
   mutable std::vector<SharedSpillEntry> m_shared_spills;

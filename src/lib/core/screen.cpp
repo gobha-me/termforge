@@ -45,8 +45,15 @@ auto grapheme_end(std::string_view text, std::size_t end) -> std::size_t {
 }
 
 auto shared_spill_slots(std::size_t cells) -> std::size_t {
+  // A first TreeView draw can target any Screen and spill in every cell.
+  // Reserve one owner slot per cell outside draw, plus a smaller runway for
+  // dead tokens so successive repaints do not sweep a full grid per spill.
+  // A sweep leaves at most cells live entries, guaranteeing at least a
+  // quarter-grid's worth of insertions before another capacity-driven sweep.
+  // This bounds the persistent side table to about 1.25 slots per cell on
+  // large grids instead of doubling it; tiny grids need only eight extra.
   // The grid vector's element size bounds cells far below SIZE_MAX / 2.
-  return cells == 0 ? 0 : cells + std::max(std::size_t{64}, cells);
+  return cells == 0 ? 0 : cells + std::max(std::size_t{8}, cells / 4);
 }
 
 } // namespace
