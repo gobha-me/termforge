@@ -43,6 +43,7 @@ add_library(${PROJECT_NAME}_lib STATIC
   widgets/layout.cpp
   widgets/scrollbar.cpp
   widgets/split_pane.cpp
+  widgets/tooltip.cpp
   drivers/terminal_driver.cpp
   drivers/ansi_rgb_driver.cpp
   drivers/fallback_driver.cpp

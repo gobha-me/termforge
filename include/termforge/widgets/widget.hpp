@@ -25,6 +25,9 @@
 //     two pane rectangles before drawing the divider.
 //   * MenuBar's open dropdown draws below rect() on purpose, matched by its
 //     hit_test override, so drawing and hit-testing never disagree.
+//   * Tooltip treats rect() as an anchor and paints only an adjacent help
+//     line; it never hit-tests true and relies on the parent to repaint the
+//     underlying content before drawing it.
 //
 // Pixel regions (see docs/pixel-regions.md): widgets optionally declare rect(s)
 // where they can provide enhanced image data. App calls draw_pixels() on Kitty

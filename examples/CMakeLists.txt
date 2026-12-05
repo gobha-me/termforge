@@ -27,6 +27,7 @@ set(EXAMPLES
   numeric_settings
   scrollbar
   split_pane
+  tooltip
 )
 
 foreach(EXAMPLE ${EXAMPLES})
