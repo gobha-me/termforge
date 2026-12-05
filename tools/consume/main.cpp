@@ -31,6 +31,7 @@
 #include <termforge/widgets/split_pane.hpp>
 #include <termforge/widgets/text_box.hpp>
 #include <termforge/widgets/theme.hpp>
+#include <termforge/widgets/tree_view.hpp>
 
 namespace {
 
@@ -68,6 +69,15 @@ class ScriptedApp final : public termforge::App {
 } // namespace
 
 auto main() -> int {
+  // TreeView consumer usage (#423): exercise the public include and library.
+  termforge::TreeView tree;
+  (void)tree.set_nodes(
+      {{1, termforge::kTreeRoot, "Project"}, {2, 1, "Source"}});
+  tree.set_expanded(1, true);
+  tree.set_geometry({0, 0, 20, 2});
+  termforge::Screen tree_screen{20, 2};
+  tree.draw(tree_screen);
+
   termforge::SplitPane splitter;
   if (!splitter.configure({termforge::SplitDirection::LeftRight, 1, 1, 3}))
     return 1;

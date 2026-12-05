@@ -18,6 +18,7 @@ add_library(${PROJECT_NAME}_lib STATIC
   widgets/composer.cpp
   widgets/table_widget.cpp
   widgets/list_widget.cpp
+  widgets/tree_view.cpp
   widgets/waveform_widget.cpp
   widgets/pixel_surface.cpp
   widgets/label.cpp
