@@ -4,6 +4,7 @@
 // tests. Kept header-only so the tool stays a single TU and tests can call the
 // same write path without spawning a process.
 
+#include <cctype>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +18,11 @@ namespace gen_gradient {
 // values outside 1..4096 (the tool's documented range).
 inline auto parse_dimension(const char* s, std::uint32_t* out) -> bool {
   if (s == nullptr || *s == '\0' || out == nullptr) return false;
+  while (std::isspace(static_cast<unsigned char>(*s)))
+    ++s;
+  // strtoul accepts a minus sign and can wrap into the valid range.
+  if (*s == '-') return false;
+
   errno = 0;
   char* end = nullptr;
   const unsigned long v = std::strtoul(s, &end, 10);
