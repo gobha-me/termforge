@@ -316,3 +316,42 @@ TEST_CASE("Image: empty atlas crops leave both copy and blend untouched",
     CHECK(std::ranges::equal(blended.pixels(), expected));
   }
 }
+
+TEST_CASE("Image: cropped blend respects mixed alpha on both row strides",
+          "[image]") {
+  constexpr Pixel outside{19, 29, 39, 255};
+  constexpr Pixel hidden{9, 8, 7, 0};
+  constexpr Pixel blue{0, 0, 255, 255};
+  constexpr Pixel translucent{5, 6, 7, 128};
+  const Image atlas{4,
+                    3,
+                    {outside,
+                     outside,
+                     outside,
+                     outside,
+                     outside,
+                     {255, 255, 255, 0},
+                     {255, 0, 0, 128},
+                     outside,
+                     outside,
+                     {0, 255, 0, 128},
+                     {11, 22, 33, 255},
+                     outside}};
+  Image destination{4,
+                    3,
+                    {outside, hidden, blue, outside, outside, hidden,
+                     translucent, outside, outside, outside, outside, outside}};
+
+  // The crop spans two rows but neither row is contiguous with the next.
+  // Transparent-on-transparent must preserve even the destination's hidden
+  // RGB bytes; the other three positions exercise different alpha cases.
+  destination.blend(atlas, Rect{1, 1, 2, 2}, 1, 0);
+
+  const Pixel expected[] = {
+      outside,           hidden,  {128, 0, 127, 255},
+      outside,           outside, {0, 255, 0, 128},
+      {11, 22, 33, 255}, outside, outside,
+      outside,           outside, outside,
+  };
+  CHECK(std::ranges::equal(destination.pixels(), expected));
+}

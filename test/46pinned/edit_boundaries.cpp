@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <span>
 #include <string>
@@ -498,4 +499,61 @@ TEST_CASE("pinned: an edit updates a shared root without disturbing placements",
   driver.flush();
   CHECK(wire.empty());
   CHECK(driver.last_frame_bytes().total() == 0);
+}
+
+TEST_CASE("pinned: repeated equal-size edits cost the same across root sizes",
+          "[pinned][kitty][edit][bytes]") {
+  std::size_t small_edit_bytes = 0;
+  for (const auto extent : {Extent{8, 4}, Extent{240, 160}}) {
+    CAPTURE(extent.w, extent.h);
+    KittyDriver driver;
+    std::string wire;
+    driver.set_output(&wire);
+    const auto pin = driver.pin_image(
+        tfsupport::solid(extent.w, extent.h, Pixel{1, 2, 3, 255}));
+    REQUIRE(pin);
+    driver.flush();
+    const auto upload_bytes = wire.size();
+    REQUIRE(upload_bytes > 0);
+    REQUIRE(driver.last_frame_bytes().image_transmit == upload_bytes);
+
+    std::size_t cumulative_edit_bytes = 0;
+    for (const auto red : {std::uint8_t{17}, std::uint8_t{29}}) {
+      wire.clear();
+      const auto block = tfsupport::solid(3, 2, Pixel{red, 8, 7, 128});
+      // The same offset is exactly at the small root's bottom-right edge
+      // and in the interior of the much larger root.
+      REQUIRE(driver.edit_pinned(*pin, PixelPoint{5, 2}, block,
+                                 ImageComposition::Overwrite));
+      driver.flush();
+
+      const auto commands = tfsupport::apcs(wire);
+      REQUIRE(commands.size() == 1);
+      CHECK(tfsupport::key_value(commands[0], "a") == "f");
+      CHECK(tfsupport::key_value(commands[0], "i") == std::to_string(pin->id));
+      CHECK(tfsupport::key_value(commands[0], "s") == "3");
+      CHECK(tfsupport::key_value(commands[0], "v") == "2");
+      CHECK(tfsupport::key_value(commands[0], "x") == "5");
+      CHECK(tfsupport::key_value(commands[0], "y") == "2");
+      const auto raw = std::as_bytes(block.pixels());
+      CHECK(tfsupport::reassemble(wire) ==
+            std::vector<std::byte>{raw.begin(), raw.end()});
+      REQUIRE(wire.size() > std::to_string(pin->id).size());
+      // Image IDs are variable-length decimal fields. All other wire bytes
+      // for this edit must be independent of the resident root's extent.
+      const auto normalized = wire.size() - std::to_string(pin->id).size();
+      if (small_edit_bytes == 0) small_edit_bytes = normalized;
+      CHECK(normalized == small_edit_bytes);
+
+      cumulative_edit_bytes += wire.size();
+      const auto frame = driver.last_frame_bytes();
+      CHECK(frame.image_edit == wire.size());
+      CHECK(frame.image_transmit == 0);
+      CHECK(frame.cells == 0);
+      CHECK(driver.total_bytes().image_edit == cumulative_edit_bytes);
+      CHECK(driver.total_bytes().image_transmit == upload_bytes);
+      CHECK(driver.total_bytes().total() ==
+            upload_bytes + cumulative_edit_bytes);
+    }
+  }
 }
