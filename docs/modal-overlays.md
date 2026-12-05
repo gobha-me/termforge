@@ -99,11 +99,11 @@ from the `Screen`, which it only sees in `draw()`, so one pushed mid-dispatch
 still has a zero `rect()` and every point is "outside" it. `dismiss_on_click_outside`
 therefore ignores presses until the overlay has a real rect.
 
-**The pass leaves no trace.** A backdrop is destructive and the `Screen`
-persists across frames, so `render_overlays` snapshots what it is about to
-damage and `run()` restores it after `present`. Without that, a cell the app
-does not repaint every frame gets halved again on each one — black within a
-few frames, and still black after the dialog closes.
+**The pass leaves no trace.** The `Screen` persists across frames, so
+`render_overlays` snapshots the app cells once before drawing a non-empty
+stack, including `Backdrop::None` overlays, and `run()` restores them after
+`present`. Without that, cells the app does not repaint every frame can be
+dimmed repeatedly or retain overlay content after the dialog closes.
 
 **Re-entrancy.** `pop_overlay()` from inside an overlay's own handler is the
 normal case, not an edge case, so it is safe by construction: `dispatch_event`
@@ -291,9 +291,9 @@ to a per-region intersection test is worth doing if a real app hits it.
   `Dialog` deletes its copy and move operations: it holds `Widget*` to its own
   members and callbacks that capture `this`, so a copy would leave every one
   of them pointing at the original.
-- **The backdrop costs a Screen-sized snapshot per frame while modal.** That
-  is the price of making the pass non-destructive, and it is only paid when an
-  overlay with a backdrop is actually up.
+- **The overlay pass costs a Screen-sized snapshot per frame while modal.**
+  That is the price of making the pass non-destructive, and it is only paid
+  when the overlay stack is non-empty, regardless of backdrop.
 - **The stack is a stack, not a set.** Pushing the same widget twice needs two
   pops. Cheap to detect, but "dumb vector" is easier to reason about than a
   container with opinions.
