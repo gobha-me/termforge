@@ -557,3 +557,70 @@ TEST_CASE("pinned: repeated equal-size edits cost the same across root sizes",
     }
   }
 }
+
+TEST_CASE(
+    "pinned: synchronized partial edits bill only the APC as image traffic",
+    "[pinned][kitty][edit][bytes]") {
+  KittyDriver driver;
+  std::string wire;
+  driver.set_output(&wire);
+  const auto root =
+      driver.pin_image(tfsupport::solid(4, 3, Pixel{1, 2, 3, 255}));
+  REQUIRE(root);
+  driver.flush();
+  const auto upload_bytes = wire.size();
+  REQUIRE(driver.last_frame_bytes().image_transmit == upload_bytes);
+  REQUIRE(upload_bytes > 0);
+
+  driver.set_sync_updates(true);
+  wire.clear();
+  const Image block{1, 1, {Pixel{9, 8, 7, 128}}};
+  REQUIRE(driver.edit_pinned(*root, PixelPoint{3, 2}, block,
+                             ImageComposition::AlphaBlend));
+  driver.flush();
+
+  // No cells were drawn, but synchronized-output delimiters are on the wire
+  // and must be billed as overhead, not as part of the image edit.
+  const std::string begin = "\033[?2026h";
+  const std::string end = "\033[?2026l";
+  REQUIRE(wire.starts_with(begin));
+  REQUIRE(wire.ends_with(end));
+  const auto commands = tfsupport::apcs(wire);
+  REQUIRE(commands.size() == 1);
+  CHECK(tfsupport::key_value(commands[0], "a") == "f");
+  CHECK(tfsupport::key_value(commands[0], "r") == "1");
+  CHECK(tfsupport::key_value(commands[0], "i") == std::to_string(root->id));
+  CHECK(tfsupport::key_value(commands[0], "x") == "3");
+  CHECK(tfsupport::key_value(commands[0], "y") == "2");
+  CHECK(tfsupport::reassemble(wire) ==
+        std::vector<std::byte>{std::byte{9}, std::byte{8}, std::byte{7},
+                               std::byte{128}});
+  const auto overhead = begin.size() + end.size();
+  REQUIRE(wire.size() > overhead);
+  const auto edit_bytes = wire.size() - overhead;
+  const auto frame = driver.last_frame_bytes();
+  CHECK(frame.cells == overhead);
+  CHECK(frame.image_edit == edit_bytes);
+  CHECK(frame.image_transmit == 0);
+  CHECK(frame.total() == wire.size());
+
+  // Refusal must add no image traffic. The flush itself still emits the
+  // synchronized-output delimiters, which belong to the cells bucket.
+  wire.clear();
+  const auto refused = driver.edit_pinned(*root, PixelPoint{4, 2}, block,
+                                          ImageComposition::AlphaBlend);
+  REQUIRE_FALSE(refused);
+  CHECK(refused.error().severity == Severity::Warning);
+  driver.flush();
+  CHECK(wire == begin + end);
+  const auto refused_frame = driver.last_frame_bytes();
+  CHECK(refused_frame.cells == overhead);
+  CHECK(refused_frame.image_edit == 0);
+  CHECK(refused_frame.image_transmit == 0);
+  CHECK(refused_frame.total() == wire.size());
+  const auto cumulative = driver.total_bytes();
+  CHECK(cumulative.cells == 2 * overhead);
+  CHECK(cumulative.image_edit == edit_bytes);
+  CHECK(cumulative.image_transmit == upload_bytes);
+  CHECK(cumulative.total() == upload_bytes + edit_bytes + 2 * overhead);
+}
