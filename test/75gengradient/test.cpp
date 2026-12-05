@@ -5,6 +5,7 @@
 
 #include <cerrno>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -306,5 +307,31 @@ TEST_CASE("gen_gradient: invalid axes cannot truncate an existing asset",
     REQUIRE(input);
     const std::string bytes{std::istreambuf_iterator<char>{input}, {}};
     CHECK(bytes == original);
+  }
+}
+
+TEST_CASE(
+    "gen_gradient: non-square ramp round-trips every channel in row order",
+    "[gen_gradient][imageloader]") {
+  TempRgba tmp("non-square.rgba");
+  REQUIRE(gen_gradient::write_file(tmp.c_str(), 4, 3));
+  REQUIRE(fs::file_size(tmp.path) == 56);
+  const auto loaded = ImageLoader::load(tmp.c_str());
+  REQUIRE(loaded.has_value());
+  REQUIRE(loaded->width() == 4);
+  REQUIRE(loaded->height() == 3);
+
+  // Distinct axis lengths exercise both denominators independently. In
+  // particular, the middle blue sample truncates to 127, not 128.
+  constexpr Pixel expected[] = {
+      {255, 0, 0, 255},    {170, 85, 0, 255},   {85, 170, 0, 255},
+      {0, 255, 0, 255},    {255, 0, 127, 255},  {170, 85, 127, 255},
+      {85, 170, 127, 255}, {0, 255, 127, 255},  {255, 0, 255, 255},
+      {170, 85, 255, 255}, {85, 170, 255, 255}, {0, 255, 255, 255},
+  };
+  REQUIRE(loaded->pixels().size() == 12);
+  for (std::size_t i = 0; i < 12; ++i) {
+    CAPTURE(i);
+    CHECK(loaded->pixels()[i] == expected[i]);
   }
 }

@@ -445,3 +445,57 @@ TEST_CASE("pinned: root replacement and partial edit use different meters",
   CHECK(cumulative.image_edit == edit_bytes);
   CHECK(cumulative.cells == 0);
 }
+
+TEST_CASE("pinned: an edit updates a shared root without disturbing placements",
+          "[pinned][kitty][edit][bytes]") {
+  KittyDriver driver;
+  std::string wire;
+  driver.set_output(&wire);
+  const auto pin =
+      driver.pin_image(tfsupport::solid(4, 3, Pixel{1, 2, 3, 255}));
+  REQUIRE(pin);
+  constexpr Rect first{0, 0, 2, 2};
+  constexpr Rect second{4, 0, 2, 2};
+  REQUIRE(driver.draw_pinned(first, *pin));
+  REQUIRE(driver.draw_pinned(second, *pin));
+  driver.flush();
+  const auto placements = tfsupport::placements(wire);
+  REQUIRE(placements.size() == 2);
+  REQUIRE(tfsupport::key_value(placements[0], "p") !=
+          tfsupport::key_value(placements[1], "p"));
+  const auto initial = driver.total_bytes();
+  wire.clear();
+
+  const Image block{1, 1, {Pixel{9, 8, 7, 128}}};
+  REQUIRE(driver.retain_pinned(first, *pin));
+  REQUIRE(driver.edit_pinned(*pin, PixelPoint{3, 2}, block,
+                             ImageComposition::Overwrite));
+  REQUIRE(driver.retain_pinned(second, *pin));
+  driver.flush();
+
+  const auto commands = tfsupport::apcs(wire);
+  REQUIRE(commands.size() == 1);
+  CHECK(tfsupport::key_value(commands[0], "a") == "f");
+  CHECK(tfsupport::key_value(commands[0], "i") == std::to_string(pin->id));
+  CHECK(tfsupport::key_value(commands[0], "r") == "1");
+  CHECK(tfsupport::key_value(commands[0], "x") == "3");
+  CHECK(tfsupport::key_value(commands[0], "y") == "2");
+  CHECK(tfsupport::reassemble(wire) ==
+        std::vector<std::byte>{std::byte{9}, std::byte{8}, std::byte{7},
+                               std::byte{128}});
+  REQUIRE_FALSE(wire.empty());
+  const auto edit_bytes = wire.size();
+  CHECK(driver.last_frame_bytes().image_edit == edit_bytes);
+  CHECK(driver.last_frame_bytes().image_transmit == 0);
+  CHECK(driver.last_frame_bytes().cells == 0);
+  CHECK(driver.total_bytes().image_transmit == initial.image_transmit);
+  CHECK(driver.total_bytes().image_edit == initial.image_edit + edit_bytes);
+
+  // Both previously accepted placements must still be retained for free.
+  wire.clear();
+  REQUIRE(driver.retain_pinned(first, *pin));
+  REQUIRE(driver.retain_pinned(second, *pin));
+  driver.flush();
+  CHECK(wire.empty());
+  CHECK(driver.last_frame_bytes().total() == 0);
+}

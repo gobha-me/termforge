@@ -282,3 +282,37 @@ TEST_CASE("Image: trimming a distant crop can move the paste into view",
   CHECK(std::ranges::equal(copied.pixels(), expected_copy));
   CHECK(std::ranges::equal(blended.pixels(), expected_blend));
 }
+
+TEST_CASE("Image: empty atlas crops leave both copy and blend untouched",
+          "[image][failure]") {
+  constexpr Pixel background{1, 2, 3, 128};
+  const Image atlas{2,
+                    2,
+                    {{10, 11, 12, 255},
+                     {20, 21, 22, 128},
+                     {30, 31, 32, 0},
+                     {40, 41, 42, 255}}};
+  const Pixel expected[] = {background, background, background, background};
+  const Rect crops[] = {
+      {0, 0, 0, 2},  {0, 0, 2, 0}, {1, 0, -1, 2}, {0, 1, 2, -1},
+      {-2, 0, 2, 2}, {2, 0, 2, 2}, {0, -2, 2, 2}, {0, 2, 2, 2},
+  };
+
+  for (const auto& crop : crops) {
+    CAPTURE(crop.x, crop.y, crop.w, crop.h);
+    const auto slice = atlas.sub(crop);
+    CHECK(slice.empty());
+    CHECK(slice.width() == 0);
+    CHECK(slice.height() == 0);
+    CHECK(slice.pixels().empty());
+
+    // The destination origin would be visible if the empty source crop
+    // were accidentally ignored. Check all pixels, not just the origin.
+    Image copied{2, 2, std::vector<Pixel>(4, background)};
+    Image blended = copied;
+    copied.blit(atlas, crop, 0, 0);
+    blended.blend(atlas, crop, 0, 0);
+    CHECK(std::ranges::equal(copied.pixels(), expected));
+    CHECK(std::ranges::equal(blended.pixels(), expected));
+  }
+}
