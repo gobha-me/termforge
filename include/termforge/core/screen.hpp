@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -24,6 +25,7 @@ namespace termforge {
 
 class Renderer;
 class App;
+class TreeView;
 
 // A single terminal cell: one grapheme token, fg/bg color, optional image ref.
 //
@@ -141,22 +143,48 @@ class Screen {
     int next_x;
   };
 
+  // TreeView prepares the uncommon long graphemes at label mutation time.
+  // Screen takes shared ownership when it paints one; neither the widget
+  // nor its label has to outlive the painted grid.
+  friend class TreeView;
+  struct PreparedSpill {
+    std::size_t offset;
+    std::shared_ptr<const std::string> text;
+  };
+  static auto prepare_spills(std::string_view clean)
+      -> std::vector<PreparedSpill>;
+  auto write_prepared_text(int x, int y, std::string_view text, Rgb fg,
+                           Rgb bg, Attr attrs,
+                           std::span<const PreparedSpill> prepared) -> int;
+
   // The one text-placement primitive behind both public write paths. next_x
   // is the cursor produced by the actual glyph walk; it cannot be recovered
   // from written when a prefix was clipped off the left edge.
   auto write_text_impl(int x, int y, std::string_view text, Rgb fg, Rgb bg,
-                       Attr attrs) -> WriteResult;
+                       Attr attrs,
+                       std::span<const PreparedSpill> prepared = {})
+      -> WriteResult;
 
   struct SpillEntry {
     std::string text;
     bool referenced{false};
   };
 
+  struct SharedSpillEntry {
+    std::uint64_t token{0};
+    std::shared_ptr<const std::string> text;
+    bool referenced{false};
+  };
+  [[nodiscard]] auto find_shared_spill(std::uint64_t token) const noexcept
+      -> SharedSpillEntry*;
+  [[nodiscard]] auto has_spills() const noexcept -> bool;
   [[nodiscard]] auto cell_text(const Cell& cell) const noexcept
       -> std::string_view;
   auto mutable_cell(int x, int y) noexcept -> Cell&;
   auto reset_text(Cell& cell) noexcept -> void;
-  auto set_text(Cell& cell, std::string_view text) -> void;
+  auto set_text(Cell& cell, std::string_view text,
+                const std::shared_ptr<const std::string>& prepared = {})
+      -> void;
   auto append_text(Cell& cell, std::string_view suffix) -> void;
   auto restore_cell(int x, int y, const Cell& cell, std::string_view text)
       -> void;
@@ -177,7 +205,14 @@ class Screen {
   // without changing any observable Screen content. The collection
   // bookkeeping is mutable for that same const-present boundary.
   mutable std::unordered_map<std::uint64_t, SpillEntry> m_spills;
-  mutable std::size_t m_spill_allocations_since_reclaim{0};
+  // Slots are provisioned at construction/resize, never in draw(). The
+  // occupied prefix is kept in increasing token order; a sweep compacts it.
+  // The extra grid's worth of slots amortizes the mark/sweep under repaint.
+  // Keep the actual vector size (not just reserved capacity) so an ordinary
+  // Screen copy retains the same allocation-free insertion guarantee.
+  mutable std::vector<SharedSpillEntry> m_shared_spills;
+  mutable std::size_t m_shared_spill_count{0};
+  mutable std::size_t m_new_spills_since_reclaim{0};
   mutable bool m_spill_reclaim_pending{false};
   // Returning Cell& lets a caller keep and mutate it after at() returns. Once
   // that has happened, only a grid scan can prove which spill tokens remain;

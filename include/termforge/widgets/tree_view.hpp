@@ -96,6 +96,7 @@ class TreeView final : public Widget {
   struct Node {
     TreeNodeId id;
     std::string label;
+    std::vector<Screen::PreparedSpill> spills;
     int label_width;
     int parent; // preorder index, -1 for root's children
     int depth;

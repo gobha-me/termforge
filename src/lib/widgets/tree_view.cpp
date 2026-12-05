@@ -93,8 +93,9 @@ auto TreeView::set_nodes(std::vector<TreeNodeDesc> descs)
     auto clean = Screen::sanitize(desc.label);
     const int width = detail::display_width(clean);
     const bool has_children = link.first >= 0 || desc.has_children;
-    nodes.push_back({desc.id, std::move(clean), width, parent, depth, 0, path,
-                     has_children, link.next >= 0,
+    auto spills = Screen::prepare_spills(clean);
+    nodes.push_back({desc.id, std::move(clean), std::move(spills), width,
+                     parent, depth, 0, path, has_children, link.next >= 0,
                      has_children && expanded(desc.id)});
     index.at(desc.id) = current;
 
@@ -169,9 +170,11 @@ auto TreeView::set_label(TreeNodeId id, std::string label)
   const int i = index_of(id);
   if (i < 0) return tree_error("Unknown tree node id");
   auto clean = Screen::sanitize(label);
-  m_nodes[static_cast<std::size_t>(i)].label_width =
-      detail::display_width(clean);
-  m_nodes[static_cast<std::size_t>(i)].label = std::move(clean);
+  auto spills = Screen::prepare_spills(clean);
+  auto& node = m_nodes[static_cast<std::size_t>(i)];
+  node.label_width = detail::display_width(clean);
+  node.label = std::move(clean);
+  node.spills = std::move(spills);
   mark_dirty();
   return {};
 }
@@ -456,9 +459,13 @@ auto TreeView::draw(Screen& screen) -> void {
     const int budget = layout.width - layout.label;
     if (budget > 0) {
       const std::string_view label = node.label;
-      paint(layout.label, node.label_width <= budget
-                              ? label
-                              : detail::truncate_to_width(label, budget));
+      const auto text = node.label_width <= budget
+                            ? label
+                            : detail::truncate_to_width(label, budget);
+      const auto x = std::int64_t{r.x} + layout.label;
+      if (x < screen.cols())
+        screen.write_prepared_text(static_cast<int>(x), y, text, fg, bg, attrs,
+                                   node.spills);
     }
   }
 
