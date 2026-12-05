@@ -316,4 +316,22 @@ static_assert(
   return horizontal ? kUnicodeHScroll : kUnicodeScroll;
 }
 
+// TreeView's branch chrome is separate from MarkGlyphs: expanders and
+// selection markers have different meanings and occupy different columns.
+struct TreeGlyphs {
+  std::string_view expanded, collapsed, leaf, tee, elbow, pipe;
+};
+
+[[nodiscard]] constexpr auto tree_glyphs(BorderStyle style) noexcept
+    -> TreeGlyphs {
+  switch (style) {
+    case BorderStyle::Single:
+    case BorderStyle::Double:
+    case BorderStyle::Rounded:
+    case BorderStyle::Heavy: return {"▾", "▹", " ", "├─", "└─", "│"};
+    case BorderStyle::Ascii: return {"-", "+", " ", "|-", "`-", "|"};
+  }
+  return {"▾", "▹", " ", "├─", "└─", "│"};
+}
+
 } // namespace termforge

@@ -31,12 +31,38 @@ auto next_spill_token() -> std::uint64_t {
   throw std::overflow_error{"termforge: cell spill token space exhausted"};
 }
 
+// Share cluster boundaries between the prepared and ordinary text paths.
+auto grapheme_end(std::string_view text, std::size_t end) -> std::size_t {
+  while (end < text.size()) {
+    char32_t mark = 0;
+    std::size_t len = 0;
+    if (!detail::utf8_decode(text.substr(end), mark, len) ||
+        detail::char_width(mark) != 0)
+      break;
+    end += len;
+  }
+  return end;
+}
+
+auto shared_spill_slots(std::size_t cells) -> std::size_t {
+  // A first TreeView draw can target any Screen and spill in every cell.
+  // Reserve one owner slot per cell outside draw, plus a smaller runway for
+  // dead tokens so successive repaints do not sweep a full grid per spill.
+  // A sweep leaves at most cells live entries, guaranteeing at least a
+  // quarter-grid's worth of insertions before another capacity-driven sweep.
+  // This bounds the persistent side table to about 1.25 slots per cell on
+  // large grids instead of doubling it; tiny grids need only eight extra.
+  // The grid vector's element size bounds cells far below SIZE_MAX / 2.
+  return cells == 0 ? 0 : cells + std::max(std::size_t{8}, cells / 4);
+}
+
 } // namespace
 
 Screen::Screen(int cols, int rows)
     : m_cols(cols < 0 ? 0 : cols), m_rows(rows < 0 ? 0 : rows),
       m_cells(static_cast<std::size_t>(m_cols) *
-              static_cast<std::size_t>(m_rows)) {
+              static_cast<std::size_t>(m_rows)),
+      m_shared_spills(shared_spill_slots(m_cells.size())) {
 }
 
 auto Screen::resize(int cols, int rows) -> void {
@@ -44,6 +70,9 @@ auto Screen::resize(int cols, int rows) -> void {
   rows = rows < 0 ? 0 : rows;
   std::vector<Cell> next(static_cast<std::size_t>(cols) *
                          static_cast<std::size_t>(rows));
+  // Provision the new side table before changing the grid. After clipping
+  // and sweeping, at most one surviving spill per new grid cell remains.
+  std::vector<SharedSpillEntry> next_shared(shared_spill_slots(next.size()));
   const int copy_cols = std::min(m_cols, cols);
   const int copy_rows = std::min(m_rows, rows);
   for (int r = 0; r < copy_rows; ++r)
@@ -56,8 +85,11 @@ auto Screen::resize(int cols, int rows) -> void {
   m_cols = cols;
   m_rows = rows;
   m_cells = std::move(next);
-  if (!m_spills.empty()) m_spill_reclaim_pending = true;
+  if (has_spills()) m_spill_reclaim_pending = true;
   reclaim_unused_spills();
+  for (std::size_t i = 0; i < m_shared_spill_count; ++i)
+    next_shared[i] = std::move(m_shared_spills[i]);
+  m_shared_spills = std::move(next_shared);
 }
 
 auto Screen::at(int x, int y) const -> const Cell& {
@@ -85,10 +117,28 @@ auto Screen::mutable_cell(int x, int y) noexcept -> Cell& {
                  static_cast<std::size_t>(x)];
 }
 
+auto Screen::find_shared_spill(std::uint64_t token) const noexcept
+    -> SharedSpillEntry* {
+  const auto entries =
+      std::span{m_shared_spills}.first(m_shared_spill_count);
+  const auto it = std::lower_bound(
+      entries.begin(), entries.end(), token,
+      [](const SharedSpillEntry& entry, std::uint64_t key) {
+        return entry.token < key;
+      });
+  return it != entries.end() && it->token == token ? &*it : nullptr;
+}
+
+auto Screen::has_spills() const noexcept -> bool {
+  return !m_spills.empty() || m_shared_spill_count != 0;
+}
+
 auto Screen::cell_text(const Cell& cell) const noexcept -> std::string_view {
   if (cell.m_text_size == Cell::kSpilledText) {
     const auto it = m_spills.find(cell.m_text_token);
-    return it == m_spills.end() ? std::string_view{} : it->second.text;
+    if (it != m_spills.end()) return it->second.text;
+    const auto* shared = find_shared_spill(cell.m_text_token);
+    return shared ? std::string_view{*shared->text} : std::string_view{};
   }
   return std::string_view{cell.m_inline_text.data(), cell.m_text_size};
 }
@@ -106,7 +156,9 @@ auto Screen::reset_text(Cell& cell) noexcept -> void {
   cell.m_text_size = 0;
 }
 
-auto Screen::set_text(Cell& cell, std::string_view text) -> void {
+auto Screen::set_text(Cell& cell, std::string_view text,
+                      const std::shared_ptr<const std::string>& prepared)
+    -> void {
   if (cell_text(cell) == text) return;
   const bool replaced_spill = cell.m_text_size == Cell::kSpilledText;
   if (text.size() <= Cell::kInlineTextBytes) {
@@ -117,13 +169,24 @@ auto Screen::set_text(Cell& cell, std::string_view text) -> void {
     return;
   }
   const std::uint64_t token = next_spill_token();
-  // Allocate before changing the Cell, so allocation failure preserves the
-  // last complete grapheme instead of turning it into a blank.
-  m_spills.emplace(token, SpillEntry{std::string{text}, true});
+  // Acquire ownership before changing the Cell, so allocation failure in
+  // the ordinary path preserves the previous complete grapheme.
+  if (prepared) {
+    if (m_shared_spill_count == m_shared_spills.size()) {
+      m_spill_reclaim_pending = true;
+      reclaim_unused_spills();
+    }
+    // A full sweep leaves at most m_cells.size() entries, so the pre-sized
+    // table always has a spare slot. Each insertion gets a fresh identity,
+    // including re-painting a previously reclaimed prepared grapheme.
+    m_shared_spills[m_shared_spill_count++] = {token, prepared, true};
+  } else {
+    m_spills.emplace(token, SpillEntry{std::string{text}, true});
+  }
   reset_text(cell);
   cell.m_text_token = token;
   cell.m_text_size = Cell::kSpilledText;
-  ++m_spill_allocations_since_reclaim;
+  ++m_new_spills_since_reclaim;
   if (replaced_spill) m_spill_reclaim_pending = true;
 }
 
@@ -154,31 +217,36 @@ auto Screen::clear_cell(int x, int y) -> void {
 }
 
 auto Screen::maybe_reclaim_spills_after_mutation() -> void {
-  // One sweep per grid's worth of new spills amortizes the O(cells + spills)
-  // walk over the allocations that made it necessary. Tiny grids still get a
+  // One sweep per grid's worth of new spills amortizes the grid and spill
+  // walk over the insertions that made it necessary. Tiny grids still get a
   // short runway so a hot one-cell counter does not scan on every update,
   // while its stale storage remains bounded independently of resize/present.
-  constexpr std::size_t kMinAllocationsBetweenSweeps = 64;
+  constexpr std::size_t kMinSpillsBetweenSweeps = 64;
   const std::size_t interval =
-      std::max(kMinAllocationsBetweenSweeps, m_cells.size());
-  if (m_spill_allocations_since_reclaim < interval) return;
+      std::max(kMinSpillsBetweenSweeps, m_cells.size());
+  if (m_new_spills_since_reclaim < interval) return;
   m_spill_reclaim_pending = true;
   reclaim_unused_spills();
 }
 
 auto Screen::reclaim_unused_spills() const -> void {
-  if (m_spills.empty()) {
-    m_spill_allocations_since_reclaim = 0;
+  if (!has_spills()) {
+    m_new_spills_since_reclaim = 0;
     m_spill_reclaim_pending = false;
     return;
   }
   if (!m_spill_reclaim_pending && !m_mutable_cell_access_exposed) return;
   for (auto& spill : m_spills)
     spill.second.referenced = false;
+  for (std::size_t i = 0; i < m_shared_spill_count; ++i)
+    m_shared_spills[i].referenced = false;
   for (const Cell& cell : m_cells) {
     if (cell.m_text_size != Cell::kSpilledText) continue;
     const auto it = m_spills.find(cell.m_text_token);
-    if (it != m_spills.end()) it->second.referenced = true;
+    if (it != m_spills.end())
+      it->second.referenced = true;
+    else if (auto* shared = find_shared_spill(cell.m_text_token))
+      shared->referenced = true;
   }
   for (auto it = m_spills.begin(); it != m_spills.end();) {
     if (!it->second.referenced)
@@ -186,7 +254,18 @@ auto Screen::reclaim_unused_spills() const -> void {
     else
       ++it;
   }
-  m_spill_allocations_since_reclaim = 0;
+  // Preserve token ordering while compacting, then release the owners of
+  // dead entries without resizing the backing vector.
+  std::size_t live = 0;
+  for (std::size_t i = 0; i < m_shared_spill_count; ++i) {
+    if (!m_shared_spills[i].referenced) continue;
+    if (i != live) m_shared_spills[live] = std::move(m_shared_spills[i]);
+    ++live;
+  }
+  for (std::size_t i = live; i < m_shared_spill_count; ++i)
+    m_shared_spills[i] = {};
+  m_shared_spill_count = live;
+  m_new_spills_since_reclaim = 0;
   m_spill_reclaim_pending = false;
 }
 
@@ -197,7 +276,10 @@ auto Screen::clear() -> void {
 
 auto Screen::clear(Rgb fg, Rgb bg, Attr attrs) -> void {
   m_spills.clear();
-  m_spill_allocations_since_reclaim = 0;
+  for (std::size_t i = 0; i < m_shared_spill_count; ++i)
+    m_shared_spills[i] = {};
+  m_shared_spill_count = 0;
+  m_new_spills_since_reclaim = 0;
   m_spill_reclaim_pending = false;
   Cell fill;
   fill.fg = fg;
@@ -216,7 +298,7 @@ auto Screen::fill_rect(int x, int y, int w, int h, Rgb fg, Rgb bg, Attr attrs)
   // #102. An empty or non-positive rect needs no early return — intersect
   // returns an empty Rect and the loops run zero times.
   const Rect r = Rect{x, y, w, h}.intersect(Rect{0, 0, m_cols, m_rows});
-  if (r.w > 0 && r.h > 0 && !m_spills.empty()) m_spill_reclaim_pending = true;
+  if (r.w > 0 && r.h > 0 && has_spills()) m_spill_reclaim_pending = true;
   Cell fill;
   fill.fg = fg;
   fill.bg = bg;
@@ -231,8 +313,34 @@ auto Screen::fill_rect(int x, int y, int w, int h, Rgb fg, Rgb bg, Attr attrs)
   }
 }
 
+auto Screen::prepare_spills(std::string_view clean)
+    -> std::vector<PreparedSpill> {
+  std::vector<PreparedSpill> result;
+  for (std::size_t i = 0; i < clean.size();) {
+    char32_t cp = 0;
+    std::size_t len = 0;
+    if (!detail::utf8_decode(clean.substr(i), cp, len)) {
+      ++i;
+      continue;
+    }
+    if (detail::char_width(cp) == 0) {
+      // A leading mark has no cell to attach to.
+      i += len;
+      continue;
+    }
+    const std::size_t end = grapheme_end(clean, i + len);
+    if (end - i > Cell::kInlineTextBytes)
+      result.push_back({i, std::make_shared<const std::string>(
+                               clean.substr(i, end - i))});
+    i = end;
+  }
+  return result;
+}
+
 auto Screen::write_text_impl(int x, int y, std::string_view text, Rgb fg,
-                             Rgb bg, Attr attrs) -> WriteResult {
+                             Rgb bg, Attr attrs,
+                             std::span<const PreparedSpill> prepared)
+    -> WriteResult {
   // m_cols <= 0 is load-bearing, not defensive padding: since #152 a negative
   // x SURVIVES this guard, and on a zero-column grid `cx < m_cols` reads
   // `cx < 0`, which -1 satisfies -- so the straddle arm below would pad a
@@ -247,6 +355,8 @@ auto Screen::write_text_impl(int x, int y, std::string_view text, Rgb fg,
   if (!detail::is_strip_sanitized(text)) {
     clean = sanitize(text);
     sv = clean;
+    // Prepared offsets refer to the original bytes, not a sanitized copy.
+    prepared = {};
   }
   int cx = x; // MAY BE NEGATIVE: see the left-edge paragraph below
   int written = 0;
@@ -293,15 +403,7 @@ auto Screen::write_text_impl(int x, int y, std::string_view text, Rgb fg,
     // combining mark, this preserves a spilled cell's identity when the same
     // text is painted again: replacing the base first would briefly destroy
     // the old spill before the marks rebuilt identical bytes under a new id.
-    std::size_t cluster_end = i + len;
-    while (cluster_end < sv.size()) {
-      char32_t mark = 0;
-      std::size_t mark_len = 0;
-      if (!detail::utf8_decode(sv.substr(cluster_end), mark, mark_len) ||
-          detail::char_width(mark) != 0)
-        break;
-      cluster_end += mark_len;
-    }
+    const std::size_t cluster_end = grapheme_end(sv, i + len);
     // Keep consuming zero-width marks after a base in the final column. The
     // old loop condition stopped as soon as that base advanced cx to m_cols,
     // truncating the grapheme precisely where spill storage must stay
@@ -353,7 +455,18 @@ auto Screen::write_text_impl(int x, int y, std::string_view text, Rgb fg,
     // reintroduce #102's signed-overflow class instead.
     if (cx >= 0) {
       Cell& cell = mutable_cell(cx, y);
-      set_text(cell, sv.substr(i, cluster_end - i));
+      const auto cluster = sv.substr(i, cluster_end - i);
+      if (cluster.size() > Cell::kInlineTextBytes) {
+        while (!prepared.empty() && prepared.front().offset < i)
+          prepared = prepared.subspan(1);
+        if (!prepared.empty() && prepared.front().offset == i &&
+            *prepared.front().text == cluster)
+          set_text(cell, cluster, prepared.front().text);
+        else
+          set_text(cell, cluster);
+      } else {
+        set_text(cell, cluster);
+      }
       cell.fg = fg;
       cell.bg = bg;
       cell.attrs = attrs;
@@ -379,7 +492,15 @@ auto Screen::write_text_impl(int x, int y, std::string_view text, Rgb fg,
 
 auto Screen::write_text(int x, int y, std::string_view text, Rgb fg, Rgb bg,
                         Attr attrs) -> int {
-  const int written = write_text_impl(x, y, text, fg, bg, attrs).written;
+  return write_prepared_text(x, y, text, fg, bg, attrs, {});
+}
+
+auto Screen::write_prepared_text(int x, int y, std::string_view text, Rgb fg,
+                                 Rgb bg, Attr attrs,
+                                 std::span<const PreparedSpill> prepared)
+    -> int {
+  const int written =
+      write_text_impl(x, y, text, fg, bg, attrs, prepared).written;
   maybe_reclaim_spills_after_mutation();
   return written;
 }
