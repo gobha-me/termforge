@@ -355,3 +355,37 @@ TEST_CASE("Image: cropped blend respects mixed alpha on both row strides",
   };
   CHECK(std::ranges::equal(destination.pixels(), expected));
 }
+
+TEST_CASE("Image: a clipped self-blit copies original RGBA across both axes",
+          "[image][failure][mutation-boundary]") {
+  constexpr Pixel a{10, 11, 12, 0};
+  constexpr Pixel b{20, 21, 22, 128};
+  constexpr Pixel c{30, 31, 32, 255};
+  constexpr Pixel d{40, 41, 42, 255};
+  constexpr Pixel e{50, 51, 52, 128};
+  constexpr Pixel f{60, 61, 62, 0};
+  constexpr Pixel g{70, 71, 72, 255};
+  constexpr Pixel h{80, 81, 82, 255};
+  constexpr Pixel i{90, 91, 92, 255};
+  constexpr Pixel j{100, 101, 102, 255};
+  constexpr Pixel k{110, 111, 112, 255};
+  constexpr Pixel l{120, 121, 122, 255};
+  Image image{4, 3, {a, b, c, d, e, f, g, h, i, j, k, l}};
+
+  SECTION("clipping shifts the paste and preserves the pre-edit source") {
+    // Trimming the negative crop origin shifts the paste to (1, 1).
+    // The bottom of the paste is clipped and the two surviving rows overlap
+    // the source, so row 2 must read the original f and g, not copies of a/b.
+    image.blit(image, Rect{-1, -1, 4, 4}, 0, 0);
+    const Pixel expected[] = {a, b, c, d, e, a, b, c, i, e, f, g};
+    CHECK(std::ranges::equal(image.pixels(), expected));
+  }
+
+  SECTION("an unrepresentable adjusted paste origin is a no-op") {
+    constexpr auto max = std::numeric_limits<int>::max();
+    image.blit(image, Rect{-1, -1, 4, 4}, max, 0);
+    image.blit(image, Rect{-1, -1, 4, 4}, 0, max);
+    const Pixel expected[] = {a, b, c, d, e, f, g, h, i, j, k, l};
+    CHECK(std::ranges::equal(image.pixels(), expected));
+  }
+}

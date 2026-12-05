@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -334,4 +335,20 @@ TEST_CASE(
     CAPTURE(i);
     CHECK(loaded->pixels()[i] == expected[i]);
   }
+}
+
+TEST_CASE("gen_gradient: the little-endian writer emits all four octets",
+          "[gen_gradient][boundary][failure]") {
+  // Dimension headers only exercise the lower two octets (1..4096).
+  // A direct check also distinguishes the upper two shifts and masks.
+  std::ostringstream output;
+  REQUIRE(gen_gradient::write_u32_le(output, 0xfedcba98u));
+  REQUIRE(gen_gradient::write_u32_le(output, 0x01020304u));
+  const std::string expected{"\x98\xba\xdc\xfe\x04\x03\x02\x01", 8};
+  CHECK(output.str() == expected);
+
+  // A failed output stream must report refusal, not claim a header was written.
+  output.setstate(std::ios::badbit);
+  CHECK_FALSE(gen_gradient::write_u32_le(output, 0x12345678u));
+  CHECK(output.str() == expected);
 }
