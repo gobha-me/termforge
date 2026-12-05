@@ -624,3 +624,68 @@ TEST_CASE(
   CHECK(cumulative.image_transmit == upload_bytes);
   CHECK(cumulative.total() == upload_bytes + edit_bytes + 2 * overhead);
 }
+
+TEST_CASE("pinned: interleaved edits keep pending byte meters per driver",
+          "[pinned][kitty][edit][bytes]") {
+  KittyDriver first;
+  KittyDriver second;
+  std::string first_wire, second_wire;
+  first.set_output(&first_wire);
+  second.set_output(&second_wire);
+  const auto root = tfsupport::solid(4, 3, Pixel{1, 2, 3, 255});
+  const auto first_pin = first.pin_image(root);
+  const auto second_pin = second.pin_image(root);
+  REQUIRE(first_pin);
+  REQUIRE(second_pin);
+  first.flush();
+  second.flush();
+  const auto first_upload = first_wire.size();
+  const auto second_upload = second_wire.size();
+  REQUIRE(first_upload > 0);
+  REQUIRE(second_upload > 0);
+  first_wire.clear();
+  second_wire.clear();
+
+  const Image small{1, 1, {Pixel{9, 8, 7, 128}}};
+  const auto wide = tfsupport::solid(3, 2, Pixel{17, 19, 23, 255});
+  REQUIRE(first.edit_pinned(*first_pin, PixelPoint{3, 2}, small,
+                            ImageComposition::AlphaBlend));
+  REQUIRE(second.edit_pinned(*second_pin, PixelPoint{1, 1}, wide,
+                             ImageComposition::Overwrite));
+  REQUIRE_FALSE(first.edit_pinned(*first_pin, PixelPoint{4, 2}, small,
+                                  ImageComposition::AlphaBlend));
+
+  // Flush in reverse submission order. A shared pending byte accumulator
+  // would misattribute the first driver's still-unflushed edit to the second.
+  second.flush();
+  REQUIRE(first_wire.empty());
+  REQUIRE_FALSE(second_wire.empty());
+  CHECK(second.last_frame_bytes().image_edit == second_wire.size());
+  CHECK(second.last_frame_bytes().image_transmit == 0);
+  CHECK(second.last_frame_bytes().cells == 0);
+  CHECK(first.total_bytes().image_edit == 0);
+  first.flush();
+
+  const auto first_commands = tfsupport::apcs(first_wire);
+  const auto second_commands = tfsupport::apcs(second_wire);
+  REQUIRE(first_commands.size() == 1);
+  REQUIRE(second_commands.size() == 1);
+  CHECK(tfsupport::key_value(first_commands[0], "a") == "f");
+  CHECK(tfsupport::key_value(second_commands[0], "a") == "f");
+  CHECK(tfsupport::reassemble(first_wire) ==
+        std::vector<std::byte>{std::byte{9}, std::byte{8}, std::byte{7},
+                               std::byte{128}});
+  const auto wide_raw = std::as_bytes(wide.pixels());
+  CHECK(tfsupport::reassemble(second_wire) ==
+        std::vector<std::byte>{wide_raw.begin(), wide_raw.end()});
+  REQUIRE(first_wire.size() != second_wire.size());
+  CHECK(first.last_frame_bytes().image_edit == first_wire.size());
+  CHECK(first.last_frame_bytes().image_transmit == 0);
+  CHECK(first.last_frame_bytes().cells == 0);
+  CHECK(first.total_bytes().image_transmit == first_upload);
+  CHECK(second.total_bytes().image_transmit == second_upload);
+  CHECK(first.total_bytes().image_edit == first_wire.size());
+  CHECK(second.total_bytes().image_edit == second_wire.size());
+  CHECK(first.total_bytes().total() == first_upload + first_wire.size());
+  CHECK(second.total_bytes().total() == second_upload + second_wire.size());
+}
