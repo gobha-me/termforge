@@ -17,16 +17,21 @@ using namespace tfsupport;
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+#include <cstddef>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <variant>
 #include <vector>
 
 #include "support/events.hpp"
+#include "support/terminal_grid.hpp"
 #include "termforge/core/app.hpp"
 #include "termforge/core/screen.hpp"
 #include "termforge/core/types.hpp"
+#include "termforge/drivers/ansi_rgb_driver.hpp"
 #include "termforge/widgets/button.hpp"
 #include "termforge/widgets/checkbox.hpp"
 #include "termforge/widgets/dialog.hpp"
@@ -1479,6 +1484,165 @@ TEST_CASE("App: Backdrop::Fill owns spilled text until restore",
   REQUIRE(screen.text_at(0, 0) == cluster);
   REQUIRE(screen.at(0, 0).fg == fg);
   REQUIRE(screen.at(0, 0).bg == bg);
+}
+
+namespace {
+
+constexpr Rgb kBaseFg{0x80, 0x60, 0x40};
+constexpr Rgb kBaseBg{0x20, 0x30, 0x50};
+constexpr Rgb kTempFg{0x60, 0x80, 0xA0};
+constexpr Rgb kTempBg{0x40, 0x20, 0x10};
+constexpr std::string_view kCluster = "a\xCC\x81\xCC\x80";
+
+class TextOverlay final : public Widget {
+ public:
+  auto draw(Screen& screen) -> void override {
+    screen.write_text(0, 0, "TEMP", kTempFg, kTempBg);
+    screen.write_text(0, 1, "XX", kTempFg, kTempBg);
+  }
+};
+
+class PersistentOverlayApp final : public App {
+ public:
+  explicit PersistentOverlayApp(Backdrop upper_backdrop)
+      : m_upper_backdrop(upper_backdrop) {
+    set_render_mode(termforge::RenderMode::Demand);
+    set_frame_ms(0);
+    m_upper.set_geometry(Rect{6, 0, 2, 1});
+  }
+
+  auto on_tick(std::chrono::duration<double>) -> void override {
+    boundaries.push_back(wire.size());
+    switch (boundaries.size()) {
+      case 2:
+        push_overlay(m_lower, OverlayOptions{Backdrop::None, false});
+        if (m_upper_backdrop != Backdrop::None)
+          push_overlay(m_upper, OverlayOptions{m_upper_backdrop, false});
+        break;
+      case 3:
+        if (m_upper_backdrop != Backdrop::None)
+          pop_overlay();
+        else
+          request_render();
+        break;
+      case 4: pop_overlay(); break;
+      default: break;
+    }
+  }
+
+  auto on_render(Screen& screen) -> void override {
+    using termforge::Attr;
+    ++renders;
+    if (renders == 1) {
+      screen.write_text(0, 0, "BASE", kBaseFg, kBaseBg, Attr::Bold);
+      screen.write_text(0, 1, kCluster, kBaseFg, kBaseBg,
+                        Attr::Italic | Attr::Underline);
+    }
+
+    // Inspect the actual app-facing Screen at the beginning of every
+    // rendered frame. Neither BASE nor the spilled grapheme is repainted.
+    INFO("render " << renders);
+    constexpr std::string_view base = "BASE";
+    for (int x = 0; x < 4; ++x) {
+      CHECK(screen.text_at(x, 0) ==
+            base.substr(static_cast<std::size_t>(x), 1));
+      CHECK(screen.at(x, 0).fg == kBaseFg);
+      CHECK(screen.at(x, 0).bg == kBaseBg);
+      CHECK(screen.at(x, 0).attrs == Attr::Bold);
+    }
+    CHECK(screen.text_at(0, 1) == kCluster);
+    CHECK(screen.at(0, 1).fg == kBaseFg);
+    CHECK(screen.at(0, 1).bg == kBaseBg);
+    CHECK(screen.at(0, 1).attrs == (Attr::Italic | Attr::Underline));
+
+    // A formerly blank covered cell changes while modal. Restore must
+    // preserve the latest app frame, not a snapshot from modal entry.
+    if (renders <= 3) {
+      CHECK(screen.at(1, 1).blank());
+      if (renders == 3)
+        screen.write_text(1, 1, "N", kBaseFg, kBaseBg, Attr::Bold);
+    } else {
+      CHECK(screen.text_at(1, 1) == "N");
+      CHECK(screen.at(1, 1).attrs == Attr::Bold);
+    }
+  }
+
+  auto wait_readable(int) -> bool override { return false; }
+  auto read_available(char*, int) -> int override { return 0; }
+
+  std::string wire;
+  std::vector<std::size_t> boundaries;
+  int renders{0};
+
+ private:
+  Backdrop m_upper_backdrop;
+  TextOverlay m_lower;
+  CountWidget m_upper;
+};
+
+} // namespace
+
+TEST_CASE("App: backdrop-free overlays restore persistent cells on dismissal",
+          "[overlay][draw][spill][failure]") {
+  for (const auto upper : {Backdrop::None, Backdrop::Dim, Backdrop::Fill}) {
+    INFO("upper backdrop " << static_cast<int>(upper));
+    PersistentOverlayApp app{upper};
+    // Real frame_step: on_render, overlay draw, Renderer::present (including
+    // spill reclamation), restore, then flush. The last tick is demand-idle.
+    app.test_run_frames(5, 10, 2, &app.wire,
+                        std::make_unique<termforge::AnsiRgbDriver>());
+    REQUIRE(app.renders == 4);
+    REQUIRE(app.boundaries.size() == 5);
+    REQUIRE(app.overlay_count() == 0);
+
+    tfsupport::TerminalGrid grid{10, 2};
+    const std::string_view wire{app.wire};
+    const auto feed_frame = [&](std::size_t i) {
+      const auto bytes = wire.substr(app.boundaries[i],
+                                     app.boundaries[i + 1] - app.boundaries[i]);
+      grid.feed(bytes);
+      return bytes;
+    };
+
+    feed_frame(0);
+    CHECK(grid.row_text(0).substr(0, 4) == "BASE");
+    CHECK(grid.at(0, 0).bold);
+
+    feed_frame(1);
+    if (upper == Backdrop::Fill) {
+      CHECK(grid.row_text(0).substr(0, 4) == "    ");
+      CHECK(grid.at(0, 0).bg == 0x0A0A14);
+    } else {
+      CHECK(grid.row_text(0).substr(0, 4) == "TEMP");
+      if (upper == Backdrop::Dim) {
+        CHECK(grid.at(0, 0).fg == 0x304050);
+        CHECK(grid.at(0, 0).bg == 0x201008);
+      } else {
+        CHECK(grid.at(0, 0).fg == 0x6080A0);
+        CHECK(grid.at(0, 0).bg == 0x402010);
+      }
+    }
+    if (upper != Backdrop::None)
+      CHECK(grid.at(6, 0).bg == 0x112233); // upper widget is not dimmed
+
+    feed_frame(2);
+    CHECK(grid.row_text(0).substr(0, 4) == "TEMP");
+    CHECK(grid.at(0, 0).fg == 0x6080A0);
+    CHECK(grid.at(0, 0).bg == 0x402010);
+    CHECK_FALSE(grid.at(0, 0).bold);
+    CHECK(grid.at(6, 0).bg == 0x0A0A14);
+
+    // Pop the last overlay: the diff must actually repair the terminal,
+    // not merely restore the Screen after present. TerminalGrid reads ASCII,
+    // so check the full spilled grapheme separately in the emitted bytes.
+    const auto dismissal = feed_frame(3);
+    CHECK(grid.row_text(0).substr(0, 4) == "BASE");
+    CHECK(grid.at(0, 0).fg == 0x806040);
+    CHECK(grid.at(0, 0).bg == 0x203050);
+    CHECK(grid.at(0, 0).bold);
+    CHECK(grid.at(1, 1).text == "N");
+    CHECK(dismissal.find(kCluster) != std::string_view::npos);
+  }
 }
 
 namespace {
