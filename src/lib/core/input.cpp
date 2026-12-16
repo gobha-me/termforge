@@ -435,6 +435,12 @@ auto Input::decode_one(std::string_view buf) -> std::size_t {
   // ── escape sequences ──
   if (c == 0x1B) {
     if (buf.size() < 2) return 0; // need more
+    // Like a held ESC followed by a new feed starting with ESC, the first
+    // byte is a complete keypress. Leave the second for the next decode.
+    if (buf[1] == '\x1B') {
+      m_events.push_back(KeyEvent{Key::Escape});
+      return 1;
+    }
     if (buf[1] == '[') return collect_csi(buf);
     if (buf[1] == 'O') return collect_ss3(buf); // app-cursor keys, F1–F4
     if (buf[1] == '_') return parse_apc(buf);   // terminal control-plane APC
