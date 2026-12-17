@@ -3,13 +3,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 
 #include <cerrno>
 #include <chrono>
 
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -385,6 +390,99 @@ auto contains(const char* value, const char* needle) -> bool {
          std::string{value}.find(needle) != std::string::npos;
 }
 
+// This private, joinable thread has one owner and cannot wait on its
+// creator. A failed join would violate that invariant. Neither returning
+// nor unwinding past the borrowed buffer and descriptor is then safe.
+void join_control_writer(pthread_t writer) {
+  if (::pthread_join(writer, nullptr) != 0) std::terminate();
+}
+
+// A pipe write generates a thread-directed SIGPIPE. Let it expire with the
+// writer thread, since a signal wait can also dequeue a caller's process-wide
+// SIGPIPE. Start the writer with signals blocked so it cannot take delivery of
+// any process-directed signal, even before it reaches write().
+auto isolated_control_write(int fd, const char* data, std::size_t size)
+    -> ssize_t {
+  struct Write {
+    int fd;
+    const char* data;
+    std::size_t size;
+    ssize_t count{};
+    int error{};
+  } write{fd, data, size};
+
+  const auto run = [](void* context) -> void* {
+    auto& request = *static_cast<Write*>(context);
+    request.count = ::write(request.fd, request.data, request.size);
+    request.error = errno;
+    return nullptr;
+  };
+
+  sigset_t blocked{}, previous{};
+  if (::sigfillset(&blocked) != 0) return -1;
+  const int mask_error = ::pthread_sigmask(SIG_BLOCK, &blocked, &previous);
+  if (mask_error != 0) {
+    errno = mask_error;
+    return -1;
+  }
+  const auto restore_mask = [&] {
+    if (::pthread_sigmask(SIG_SETMASK, &previous, nullptr) != 0)
+      std::terminate();
+  };
+
+  // Null attributes can select host-defined detached threads or even a
+  // different signal mask. Fresh attributes without a mask override inherit
+  // the creator's blocked mask from the first instruction of the writer.
+  pthread_t writer;
+  pthread_attr_t attr;
+  int start_error = ::pthread_attr_init(&attr);
+  int destroy_error = 0;
+  if (start_error == 0) {
+    start_error = ::pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_JOINABLE);
+    if (start_error == 0)
+      start_error = ::pthread_create(&writer, &attr, run, &write);
+    destroy_error = ::pthread_attr_destroy(&attr);
+  }
+  if (start_error != 0) {
+    restore_mask();
+    // Thread exhaustion cannot be resolved by polling a writable fd.
+    errno = start_error == EAGAIN ? ENOMEM : start_error;
+    return -1;
+  }
+
+  // Cancellation at join leaves the writer joinable. Cancel a blocking
+  // write and join even if the writer already exited (ESRCH).
+  pthread_cleanup_push(
+      [](void* context) {
+        const auto thread = *static_cast<pthread_t*>(context);
+        const int error = ::pthread_cancel(thread);
+        if (error != 0 && error != ESRCH) std::terminate();
+        join_control_writer(thread);
+      },
+      &writer);
+  restore_mask();
+  join_control_writer(writer);
+  pthread_cleanup_pop(0);
+  if (destroy_error != 0) {
+    // The write may already have happened. Never retry a cleanup failure.
+    errno = EIO;
+    return -1;
+  }
+  errno = write.error;
+  return write.count;
+}
+
+auto control_write(int fd, mode_t mode, const char* data, std::size_t size)
+    -> ssize_t {
+#ifdef MSG_NOSIGNAL
+  if (S_ISSOCK(mode)) return ::send(fd, data, size, MSG_NOSIGNAL);
+#else
+  if (S_ISSOCK(mode)) return isolated_control_write(fd, data, size);
+#endif
+  if (S_ISFIFO(mode)) return isolated_control_write(fd, data, size);
+  return ::write(fd, data, size);
+}
+
 // Escape emission to the terminal's output fd. No-op when `fd` is < 0 (neither
 // stream is a tty — writing control bytes into a redirected file/pipe would
 // corrupt it). Retries EINTR, EAGAIN and short writes so a multi-byte escape
@@ -399,11 +497,18 @@ auto contains(const char* value, const char* needle) -> bool {
 // Wait for the stream to drain instead. Bounded, because a peer that never
 // reads must not wedge a frame.
 void emit(int fd, std::string_view seq) {
-  if (fd < 0) return;
+  if (fd < 0 || seq.empty()) return;
+  struct stat output{};
+  int status;
+  do {
+    status = ::fstat(fd, &output);
+  } while (status < 0 && errno == EINTR);
+  if (status < 0) return;
+
   const char* p = seq.data();
   std::size_t left = seq.size();
   while (left > 0) {
-    const ssize_t n = ::write(fd, p, left);
+    const ssize_t n = control_write(fd, output.st_mode, p, left);
     if (n > 0) {
       p += n;
       left -= static_cast<std::size_t>(n);
