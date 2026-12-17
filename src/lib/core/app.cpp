@@ -1599,6 +1599,7 @@ auto App::teardown() -> void {
     m_in_screen = false;
   }
   m_term.leave_raw();
+  m_terminal_input_closed = false;
   // Gated, because run()'s setup-failure path reaches teardown() on a run
   // where setup() never got this far: an unconditional reset would clobber a
   // SIGWINCH disposition an embedding program owns and we never replaced.
@@ -1955,7 +1956,7 @@ auto App::wait_for_sources(int timeout_ms) -> bool {
     int terminal_index{-1};
     int post_index{-1};
     int source_index{-1};
-    if (m_term.raw() && m_term.io().in >= 0) {
+    if (m_term.raw() && !m_terminal_input_closed && m_term.io().in >= 0) {
       terminal_index = static_cast<int>(fd_count);
       fds[fd_count++] = {m_term.io().in, POLLIN, 0};
     }
@@ -2014,7 +2015,10 @@ auto App::read_available(char* out, int max) -> int {
   // the first drain into a blocking read. Keep the default source empty there.
   // A test override is still dispatched virtually and can supply bytes without
   // a Terminal at all.
-  return m_term.raw() ? m_term.read_input(out, max) : 0;
+  if (!m_term.raw() || m_terminal_input_closed) return 0;
+  const auto bytes = m_term.read_input_with_eof(out, max);
+  if (!bytes) m_terminal_input_closed = true;
+  return bytes.value_or(0);
 }
 
 auto App::drain_input() -> InputDrainResult {
@@ -2113,8 +2117,7 @@ auto App::wait_frame(std::chrono::steady_clock::time_point frame_start,
       if (m_clock) m_clock->advance(left);
       break; // real or simulated budget spent
     }
-    // Readable but empty means EOF/hangup: stop, or we'd spin on a dead fd
-    // for the rest of the budget.
+    const bool input_was_closed = m_terminal_input_closed;
     const InputDrainResult input =
         !m_playback && m_event_source &&
                 m_event_source_mode == EventSourceMode::ReplaceTerminal
@@ -2135,6 +2138,9 @@ auto App::wait_frame(std::chrono::steady_clock::time_point frame_start,
     if (!input.source_empty &&
         (m_input_drain_bytes_left == 0 || m_input_drain_reads_left == 0))
       break;
+    // A newly closed terminal is off the poll set. Spend the rest of this
+    // frame's budget waiting for the remaining sources.
+    if (!input_was_closed && m_terminal_input_closed) continue;
     if (input.bytes == 0 && source_work == 0) break;
   }
 }

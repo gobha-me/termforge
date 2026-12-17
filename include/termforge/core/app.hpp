@@ -1281,6 +1281,8 @@ class App {
   auto playback_finish_frame() -> void;
 
   Terminal m_term;
+  // EOF retires terminal reads and readiness for the rest of this run.
+  bool m_terminal_input_closed{false};
   // What the startup probe found. A member rather than a setup() local (#60):
   // "did the terminal answer the keyboard query" has to outlive the probe to
   // be reportable, and an app has legitimate reasons to ask later too.

@@ -650,11 +650,18 @@ auto Terminal::set_read_blocking() -> void {
 }
 
 auto Terminal::read_input(char* out, int max) -> int {
+  return read_input_with_eof(out, max).value_or(0);
+}
+
+auto Terminal::read_input_with_eof(char* out, int max) -> std::optional<int> {
   if (max <= 0) return 0;
   // Read the fd termios was applied to — hardcoding STDIN would block forever
   // when stdin is a pipe and the tty is stdout (VMIN/VTIME set on the wrong
   // fd).
   const ssize_t n = ::read(m_impl->tty_fd, out, static_cast<std::size_t>(max));
+  // With VMIN=0 a tty can return zero while idle. In non-termios raw mode,
+  // an empty live byte stream reports EAGAIN, and a zero read signals EOF.
+  if (n == 0 && m_impl->flags_valid) return std::nullopt;
   return n > 0 ? static_cast<int>(n) : 0;
 }
 
