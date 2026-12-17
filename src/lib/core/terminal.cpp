@@ -12,6 +12,8 @@
 #include <pthread.h>
 #include <signal.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -387,43 +389,69 @@ auto contains(const char* value, const char* needle) -> bool {
          std::string{value}.find(needle) != std::string::npos;
 }
 
-// A disconnected pipe or stream socket can raise SIGPIPE during write.
-// Block it on this thread and preserve any signal that was already pending.
-auto control_write(int fd, const char* data, std::size_t size) -> ssize_t {
-  sigset_t pipe_signal{}, previous{}, pending{};
-  ::sigemptyset(&pipe_signal);
-  ::sigaddset(&pipe_signal, SIGPIPE);
-  const int mask_error = ::pthread_sigmask(SIG_BLOCK, &pipe_signal, &previous);
+// A pipe write generates a thread-directed SIGPIPE. Let it expire with the
+// writer thread, since a signal wait can also dequeue a caller's process-wide
+// SIGPIPE. Start the writer with signals blocked so it cannot take delivery of
+// any process-directed signal, even before it reaches write().
+auto isolated_control_write(int fd, const char* data, std::size_t size)
+    -> ssize_t {
+  struct Write {
+    int fd;
+    const char* data;
+    std::size_t size;
+    ssize_t count{};
+    int error{};
+  } write{fd, data, size};
+
+  sigset_t blocked{}, previous{};
+  ::sigfillset(&blocked);
+  const int mask_error = ::pthread_sigmask(SIG_BLOCK, &blocked, &previous);
   if (mask_error != 0) {
     errno = mask_error;
     return -1;
   }
-
-  // If the pending state is unknown, refuse the write and restore the mask.
-  const bool pending_known = ::sigpending(&pending) == 0;
-  const ssize_t n = pending_known ? ::write(fd, data, size) : -1;
-  const int write_errno = errno;
-  if (pending_known && ::sigismember(&pending, SIGPIPE) == 0 &&
-      ((n < 0 && write_errno == EPIPE) ||
-       (n > 0 && static_cast<std::size_t>(n) < size))) {
-    // A broken pipe can also signal on a short write. SIG_IGN may leave
-    // nothing pending, so take only a pending signal before unmasking.
-#if defined(__APPLE__)
-    // Darwin has sigwait but no sigtimedwait.
-    if (::sigpending(&pending) == 0 && ::sigismember(&pending, SIGPIPE) == 1) {
-      int received = 0;
-      (void)::sigwait(&pipe_signal, &received);
-    }
-#else
-    const timespec timeout{};
-    while (::sigtimedwait(&pipe_signal, nullptr, &timeout) < 0 &&
-           errno == EINTR) {
-    }
-#endif
+  pthread_t writer;
+  const int start_error = ::pthread_create(
+      &writer, nullptr,
+      [](void* context) -> void* {
+        auto& request = *static_cast<Write*>(context);
+        request.count = ::write(request.fd, request.data, request.size);
+        request.error = errno;
+        return nullptr;
+      },
+      &write);
+  if (start_error != 0) {
+    (void)::pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+    // Thread exhaustion cannot be resolved by polling a writable fd.
+    errno = start_error == EAGAIN ? ENOMEM : start_error;
+    return -1;
   }
+
+  // The writer borrows this stack and the endpoint. If the caller is
+  // cancelled at join, cancel the write and join before either can expire.
+  pthread_cleanup_push(
+      [](void* context) {
+        const auto thread = *static_cast<pthread_t*>(context);
+        (void)::pthread_cancel(thread);
+        (void)::pthread_join(thread, nullptr);
+      },
+      &writer);
   (void)::pthread_sigmask(SIG_SETMASK, &previous, nullptr);
-  errno = write_errno;
-  return n;
+  (void)::pthread_join(writer, nullptr);
+  pthread_cleanup_pop(0);
+  errno = write.error;
+  return write.count;
+}
+
+auto control_write(int fd, mode_t mode, const char* data, std::size_t size)
+    -> ssize_t {
+#ifdef MSG_NOSIGNAL
+  if (S_ISSOCK(mode)) return ::send(fd, data, size, MSG_NOSIGNAL);
+#else
+  if (S_ISSOCK(mode)) return isolated_control_write(fd, data, size);
+#endif
+  if (S_ISFIFO(mode)) return isolated_control_write(fd, data, size);
+  return ::write(fd, data, size);
 }
 
 // Escape emission to the terminal's output fd. No-op when `fd` is < 0 (neither
@@ -440,11 +468,18 @@ auto control_write(int fd, const char* data, std::size_t size) -> ssize_t {
 // Wait for the stream to drain instead. Bounded, because a peer that never
 // reads must not wedge a frame.
 void emit(int fd, std::string_view seq) {
-  if (fd < 0) return;
+  if (fd < 0 || seq.empty()) return;
+  struct stat output{};
+  int status;
+  do {
+    status = ::fstat(fd, &output);
+  } while (status < 0 && errno == EINTR);
+  if (status < 0) return;
+
   const char* p = seq.data();
   std::size_t left = seq.size();
   while (left > 0) {
-    const ssize_t n = control_write(fd, p, left);
+    const ssize_t n = control_write(fd, output.st_mode, p, left);
     if (n > 0) {
       p += n;
       left -= static_cast<std::size_t>(n);

@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cerrno>
 #include <chrono>
@@ -41,7 +42,48 @@ auto received(int peer, std::string_view expected) -> bool {
 }
 
 enum class Path { Healthy, DisconnectedEntry, DisconnectedLeave };
-enum class PipeSignal { Default, Blocked, Pending, Handled, Ignored };
+enum class PipeSignal {
+  Default,
+  Blocked,
+  ThreadPending,
+  ProcessPending,
+  BothPending,
+  QueuedProcessPending,
+  Handled,
+  Ignored
+};
+
+#if defined(__linux__)
+constexpr int kThreadToken = 101;
+constexpr int kProcessToken = 102;
+
+// Linux keeps separate thread and process queues, even for standard signals.
+// Count dequeues, since sigpending() merges both queues into a single bit.
+auto check_pending_count(PipeSignal signal, int expected_count) -> int {
+  sigset_t set;
+  ::sigemptyset(&set);
+  ::sigaddset(&set, SIGPIPE);
+  const timespec no_wait{};
+  int count = 0;
+  bool saw_thread_token = false;
+  bool saw_process_token = false;
+  for (; count < 3; ++count) {
+    siginfo_t info{};
+    const int received_signal = ::sigtimedwait(&set, &info, &no_wait);
+    if (received_signal < 0 && errno == EAGAIN) break;
+    if (received_signal != SIGPIPE) return 34;
+    if (info.si_code == SI_QUEUE) {
+      saw_thread_token |= info.si_value.sival_int == kThreadToken;
+      saw_process_token |= info.si_value.sival_int == kProcessToken;
+    }
+  }
+  if (count != expected_count) return 30 + count;
+  if (saw_thread_token != (signal == PipeSignal::BothPending) ||
+      saw_process_token != (signal == PipeSignal::QueuedProcessPending))
+    return 35;
+  return 0;
+}
+#endif
 
 volatile std::sig_atomic_t handler_called = 0;
 void sigpipe_handler(int) {
@@ -60,21 +102,57 @@ auto exercise(bool socket, Path path, PipeSignal signal) -> int {
   action.sa_flags = SA_RESTART;
   if (::sigaction(SIGPIPE, &action, nullptr) != 0) return 10;
 
-  const bool blocked =
-      signal == PipeSignal::Blocked || signal == PipeSignal::Pending;
+  const bool thread_pending =
+      signal == PipeSignal::ThreadPending || signal == PipeSignal::BothPending;
+  const bool process_pending =
+      signal == PipeSignal::ProcessPending || signal == PipeSignal::BothPending;
+  const bool queued_process = signal == PipeSignal::QueuedProcessPending;
+  const bool blocked = signal == PipeSignal::Blocked || thread_pending ||
+                       process_pending || queued_process;
   sigset_t mask;
   ::sigemptyset(&mask);
   ::sigaddset(&mask, SIGUSR2);
   if (blocked) ::sigaddset(&mask, SIGPIPE);
   if (::pthread_sigmask(SIG_SETMASK, &mask, nullptr) != 0) return 11;
-  if (signal == PipeSignal::Pending &&
+  if (signal == PipeSignal::ThreadPending &&
       ::pthread_kill(::pthread_self(), SIGPIPE) != 0)
     return 12;
+#if defined(__linux__)
+  if (process_pending && ::kill(::getpid(), SIGPIPE) != 0) return 12;
+  if (signal == PipeSignal::BothPending &&
+      ::pthread_sigqueue(::pthread_self(), SIGPIPE,
+                         sigval{.sival_int = kThreadToken}) != 0)
+    return 12;
+  if (queued_process &&
+      ::sigqueue(::getpid(), SIGPIPE, sigval{.sival_int = kProcessToken}) != 0)
+    return 12;
+#endif
   sigset_t pending;
-  const int expected_pending = signal == PipeSignal::Pending ? 1 : 0;
+  const int expected_count =
+      static_cast<int>(thread_pending) +
+      static_cast<int>(process_pending || queued_process);
+  const int expected_pending = expected_count > 0 ? 1 : 0;
   if (::sigpending(&pending) != 0 ||
       ::sigismember(&pending, SIGPIPE) != expected_pending)
     return 13;
+
+  const auto signal_state = [&]() -> int {
+    struct sigaction after{};
+    if (::sigaction(SIGPIPE, nullptr, &after) != 0 ||
+        after.sa_handler != action.sa_handler ||
+        (after.sa_flags & SA_RESTART) == 0 ||
+        ::sigismember(&after.sa_mask, SIGUSR1) != 1 || handler_called != 0)
+      return 25;
+    sigset_t after_mask;
+    if (::pthread_sigmask(SIG_SETMASK, nullptr, &after_mask) != 0 ||
+        ::sigismember(&after_mask, SIGPIPE) != static_cast<int>(blocked) ||
+        ::sigismember(&after_mask, SIGUSR1) != 0 ||
+        ::sigismember(&after_mask, SIGUSR2) != 1 ||
+        ::sigpending(&pending) != 0 ||
+        ::sigismember(&pending, SIGPIPE) != expected_pending)
+      return 26;
+    return 0;
+  };
 
   int input[2];
   int output[2];
@@ -96,10 +174,12 @@ auto exercise(bool socket, Path path, PipeSignal signal) -> int {
     if (path == Path::DisconnectedEntry && ::close(peer) != 0) return 18;
     terminal.enter_screen();
     if (path != Path::DisconnectedEntry && !received(peer, kEnter)) return 19;
+    if (const int error = signal_state(); error != 0) return error;
     if (terminal.set_io({input[0], -1})) return 20;
     if (path == Path::DisconnectedLeave && ::close(peer) != 0) return 21;
     terminal.leave_screen();
     if (path == Path::Healthy && !received(peer, kLeave)) return 22;
+    if (const int error = signal_state(); error != 0) return error;
     terminal.leave_raw();
     if (terminal.raw() || !terminal.set_io({input[0], out})) return 23;
   }
@@ -108,17 +188,10 @@ auto exercise(bool socket, Path path, PipeSignal signal) -> int {
       ::fcntl(out, F_GETFL) != original_output_flags)
     return 24;
 
-  struct sigaction after{};
-  if (::sigaction(SIGPIPE, nullptr, &after) != 0 ||
-      after.sa_handler != action.sa_handler ||
-      (after.sa_flags & SA_RESTART) == 0 ||
-      ::sigismember(&after.sa_mask, SIGUSR1) != 1 || handler_called != 0)
-    return 25;
-  if (::pthread_sigmask(SIG_SETMASK, nullptr, &mask) != 0 ||
-      ::sigismember(&mask, SIGPIPE) != static_cast<int>(blocked) ||
-      ::sigismember(&mask, SIGUSR2) != 1 || ::sigpending(&pending) != 0 ||
-      ::sigismember(&pending, SIGPIPE) != expected_pending)
-    return 26;
+  if (const int error = signal_state(); error != 0) return error;
+#if defined(__linux__)
+  if (blocked) return check_pending_count(signal, expected_count);
+#endif
   return 0;
 }
 
@@ -150,6 +223,9 @@ void check_child(bool socket, Path path,
   const int terminating_signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
   const int child_exit = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
   CAPTURE(terminating_signal, SIGPIPE, child_exit);
+  if (child_exit >= 30 && child_exit <= 33) {
+    FAIL("Child dequeued " << child_exit - 30 << " SIGPIPE signals");
+  }
   REQUIRE(terminating_signal == 0);
   REQUIRE(child_exit == 0);
 }
@@ -192,7 +268,7 @@ TEST_CASE("Terminal preserves the host SIGPIPE state on a disconnected pipe",
     check_child(false, Path::DisconnectedLeave, PipeSignal::Blocked);
   }
   SECTION("blocked with a pending signal") {
-    check_child(false, Path::DisconnectedLeave, PipeSignal::Pending);
+    check_child(false, Path::DisconnectedLeave, PipeSignal::ThreadPending);
   }
   SECTION("custom disposition") {
     check_child(false, Path::DisconnectedLeave, PipeSignal::Handled);
@@ -201,3 +277,25 @@ TEST_CASE("Terminal preserves the host SIGPIPE state on a disconnected pipe",
     check_child(false, Path::DisconnectedLeave, PipeSignal::Ignored);
   }
 }
+
+#if defined(__linux__)
+TEST_CASE("Terminal preserves the separate Linux SIGPIPE queues",
+          "[terminal-writes][regression][sigpipe-queues]") {
+  const bool socket = GENERATE(false, true);
+  const Path path = GENERATE(Path::Healthy, Path::DisconnectedLeave);
+  CAPTURE(socket, path == Path::DisconnectedLeave);
+
+  SECTION("process-directed SIGPIPE") {
+    check_child(socket, path, PipeSignal::ProcessPending);
+  }
+  SECTION("thread-directed SIGPIPE") {
+    check_child(socket, path, PipeSignal::ThreadPending);
+  }
+  SECTION("both process-directed and thread-directed SIGPIPE") {
+    check_child(socket, path, PipeSignal::BothPending);
+  }
+  SECTION("process-directed SIGPIPE with a queued value") {
+    check_child(socket, path, PipeSignal::QueuedProcessPending);
+  }
+}
+#endif
