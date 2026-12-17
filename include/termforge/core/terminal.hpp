@@ -310,6 +310,12 @@ class Terminal {
   [[nodiscard]] auto raw() const noexcept -> bool { return m_raw; }
 
  private:
+  friend class App;
+
+  // A disengaged result marks EOF on a byte stream in non-termios raw mode.
+  // An idle tty or a nonblocking read with no data returns zero.
+  auto read_input_with_eof(char* out, int max) -> std::optional<int>;
+
   // Emit the configured mode's enable sequences to out_fd (no-op for None).
   // Shared by enter_screen() and a live set_mouse_mode() switch.
   auto emit_mouse_mode() const -> void;

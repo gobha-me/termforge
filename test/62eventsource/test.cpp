@@ -7,9 +7,13 @@
 // offline; no real input device or terminal is required.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -18,6 +22,7 @@
 #include <cstddef>
 #include <deque>
 #include <expected>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -322,7 +327,210 @@ auto errors(const std::vector<Event>& events) -> std::vector<ErrorEvent> {
   return result;
 }
 
+struct ClosingInputResult {
+  int status{-1};
+  int terminal_readiness{0};
+  int ordinary_keys{0};
+  int final_keys{0};
+  int structured_keys{0};
+  int posts{0};
+  int ticks{0};
+  bool sent_ordinary_key{false};
+  bool sent_final_key{false};
+  bool restored_input_flags{false};
+  bool sent_structured_key{false};
+  std::chrono::duration<double> shortest_frame{1s};
+};
+
+class ClosingInputProbe final : public App {
+ public:
+  ClosingInputProbe(int (&input)[2], RenderMode mode, bool close_with_data)
+      : input(input), mode(mode), close_with_data(close_with_data) {
+    set_render_mode(mode);
+    set_frame_ms(80);
+  }
+
+  auto configure() -> bool {
+    return terminal().set_io(TerminalIo{input[0], -1}).has_value() &&
+           terminal().set_capabilities(Capabilities{}).has_value() &&
+           set_size(Size{20, 5}).has_value();
+  }
+
+  auto on_start() -> void override { driver().set_output(&wire); }
+
+  auto on_event(const Event& event) -> void override {
+    if (const auto* event_key = std::get_if<KeyEvent>(&event)) {
+      if (event_key->ch == U'a' && ++result.ordinary_keys == 1) {
+        // The ordinary pump just read a key from a still-open pipe. Write the
+        // final key between drains so closure can coincide with unread data.
+        constexpr std::string_view up{"\x1b[A"};
+        result.sent_final_key = ::write(input[1], up.data(), up.size()) ==
+                                static_cast<ssize_t>(up.size());
+        if (close_with_data) close_input();
+      } else if (event_key->key == Key::Up && ++result.final_keys == 1) {
+        if (!close_with_data) close_input();
+        final_tick = result.ticks + 1;
+        if (mode == RenderMode::Demand) {
+          set_frame_ms(0);
+          final_delivered.set_value();
+        }
+      } else if (event_key->ch == U's' && ++result.structured_keys == 1) {
+        structured_delivered.set_value();
+      }
+    }
+    if (const auto* paste = std::get_if<PasteEvent>(&event);
+        paste && paste->text == "finish") {
+      ++result.posts;
+      quit();
+    }
+  }
+
+  auto on_render(Screen&) -> void override {
+    if (result.ticks == 1)
+      result.sent_ordinary_key = ::write(input[1], "a", 1) == 1;
+  }
+
+  auto on_tick(std::chrono::duration<double> dt) -> void override {
+    ++result.ticks;
+    if (mode == RenderMode::Continuous && final_tick > 0 &&
+        result.ticks > final_tick) {
+      result.shortest_frame = std::min(dt, result.shortest_frame);
+      if (result.ticks == final_tick + 3) {
+        set_frame_ms(0);
+        quit();
+      }
+    }
+    // Stop the unfixed demand loop after observing repeated empty iterations.
+    if (result.ticks == tick_limit) quit();
+  }
+
+  static constexpr int tick_limit{24};
+  ClosingInputResult result;
+  std::promise<void> final_delivered;
+  std::promise<void> structured_delivered;
+
+ private:
+  auto close_input() -> void {
+    ::close(std::exchange(input[1], -1));
+    pollfd fd{input[0], POLLIN, 0};
+    if (::poll(&fd, 1, 0) == 1) result.terminal_readiness = fd.revents;
+  }
+
+  int (&input)[2];
+  RenderMode mode;
+  bool close_with_data;
+  int final_tick{0};
+  std::string wire;
+};
+
+auto run_closing_input(RenderMode mode, bool close_with_data)
+    -> ClosingInputResult {
+  int input[2]{-1, -1};
+  if (::pipe(input) != 0) return {};
+  const int original_flags = ::fcntl(input[0], F_GETFL);
+  ClosingInputProbe app{input, mode, close_with_data};
+  if (app.configure()) {
+    if (mode == RenderMode::Demand) {
+      auto source = make_source_state();
+      if (app.set_event_source(std::make_unique<PipeSource>(source),
+                               EventSourceMode::ComposeTerminal)) {
+        auto final = app.final_delivered.get_future();
+        auto structured = app.structured_delivered.get_future();
+        std::jthread producer{[&] {
+          if (final.wait_for(1s) == std::future_status::ready) {
+            // Let the demand loop settle before each independent wakeup.
+            std::this_thread::sleep_for(60ms);
+            app.result.sent_structured_key = enqueue_reply(
+                source, SourceReply{std::vector<Event>{
+                                        key(Key::Char, KeyAction::Press, U's')},
+                                    std::nullopt});
+            if (structured.wait_for(1s) == std::future_status::ready)
+              std::this_thread::sleep_for(60ms);
+          }
+          app.post(PasteEvent{"finish"});
+        }};
+        app.result.status = app.run();
+      }
+    } else {
+      app.result.status = app.run();
+    }
+  }
+  app.result.restored_input_flags =
+      original_flags >= 0 && ::fcntl(input[0], F_GETFL) == original_flags;
+  ::close(input[0]);
+  if (input[1] >= 0) ::close(input[1]);
+  return app.result;
+}
+
+// Supervise the live loop outside the child. Even a broken wait that ignores
+// both wakeup pipes fails the test within the deadline.
+auto run_closing_input_bounded(RenderMode mode, bool close_with_data)
+    -> ClosingInputResult {
+  int done[2]{-1, -1};
+  REQUIRE(::pipe(done) == 0);
+  const pid_t child = ::fork();
+  if (child == 0) {
+    ::close(done[0]);
+    const auto result = run_closing_input(mode, close_with_data);
+    const auto written = ::write(done[1], &result, sizeof(result));
+    ::_exit(written == static_cast<ssize_t>(sizeof(result)) ? 0 : 1);
+  }
+  ::close(done[1]);
+  if (child < 0) ::close(done[0]);
+  REQUIRE(child > 0);
+  pollfd completion{done[0], POLLIN, 0};
+  const int ready = ::poll(&completion, 1, 5000);
+  if (ready <= 0) ::kill(child, SIGKILL);
+  ClosingInputResult result;
+  const auto received =
+      ready > 0 ? ::read(done[0], &result, sizeof(result)) : 0;
+  ::close(done[0]);
+  int status{0};
+  pid_t waited;
+  do {
+    waited = ::waitpid(child, &status, 0);
+  } while (waited < 0 && errno == EINTR);
+  REQUIRE(ready > 0);
+  REQUIRE(waited == child);
+  REQUIRE(WIFEXITED(status));
+  REQUIRE(WEXITSTATUS(status) == 0);
+  REQUIRE(received == static_cast<ssize_t>(sizeof(result)));
+  return result;
+}
+
 } // namespace
+
+TEST_CASE("a closed terminal pipe stops waking the App after its final key",
+          "[event-source][input-eof][regression]") {
+  const bool demand = GENERATE(true, false);
+  const bool close_with_data = GENERATE(true, false);
+  CAPTURE(demand, close_with_data);
+  const auto mode = demand ? RenderMode::Demand : RenderMode::Continuous;
+  const auto result = run_closing_input_bounded(mode, close_with_data);
+
+  REQUIRE(result.status == 0);
+  REQUIRE(result.sent_ordinary_key);
+  REQUIRE(result.ordinary_keys == 1);
+  REQUIRE(result.sent_final_key);
+#if defined(__linux__)
+  REQUIRE(((result.terminal_readiness & POLLIN) != 0) == close_with_data);
+  REQUIRE((result.terminal_readiness & POLLHUP) != 0);
+#else
+  REQUIRE((result.terminal_readiness & (POLLIN | POLLHUP)) != 0);
+#endif
+  CHECK(result.final_keys == 1);
+  CHECK(result.restored_input_flags);
+  REQUIRE(result.ticks < ClosingInputProbe::tick_limit);
+  if (demand) {
+    CHECK(result.sent_structured_key);
+    CHECK(result.structured_keys == 1);
+    CHECK(result.posts == 1);
+  } else {
+    // Each of three post-EOF frames should spend its 80 ms budget. Leave room
+    // for poll's whole-millisecond timeout and ordinary platform variation.
+    CHECK(result.shortest_frame >= 60ms);
+  }
+}
 
 TEST_CASE("source batches preserve modifier and key transition order",
           "[event-source][order]") {

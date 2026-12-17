@@ -431,8 +431,8 @@ TEST_CASE("read_input and wait_readable need no socket special case", "[fds]") {
   char buf[8]{};
   REQUIRE(t.read_input(buf, sizeof(buf)) == 2);
   REQUIRE(std::string{buf, 2} == "hi");
-  // A dead channel reads as readable-then-empty, which is exactly what the
-  // frame loop already treats as "stop waiting".
+  // Standalone Terminal callers retain the readable-then-empty contract
+  // at EOF.
   sp.close_peer();
   REQUIRE(t.wait_readable(200));
   REQUIRE(t.read_input(buf, sizeof(buf)) == 0);
@@ -751,6 +751,44 @@ TEST_CASE("App: a session over a socketpair runs frames and receives input",
   REQUIRE(app.keys.size() == 1);
   REQUIRE(app.keys.front().ch == 'q');
   REQUIRE_FALSE(sink.empty()); // frames really were rendered
+}
+
+TEST_CASE("App: an idle raw tty still delivers later input",
+          "[fds][app][input-eof]") {
+  PtyPair pty{20, 5};
+  REQUIRE(pty.ok());
+
+  class IdleTtyApp final : public App {
+   public:
+    explicit IdleTtyApp(PtyPair& peer) : peer(peer) { set_frame_ms(20); }
+
+    auto configure() -> bool {
+      return terminal().set_io(TerminalIo{peer.slave(), -1}).has_value() &&
+             terminal()
+                 .set_capabilities(termforge::Capabilities{})
+                 .has_value() &&
+             set_size(Size{20, 5}).has_value();
+    }
+
+    auto on_start() -> void override { driver().set_output(&wire); }
+    auto on_render(Screen&) -> void override {
+      // The first pump has already seen the tty's zero-byte idle read.
+      if (++frames == 1) peer.feed_master("t");
+      if (frames == 3) quit();
+    }
+    auto on_event(const Event& ev) -> void override {
+      if (const auto* key = std::get_if<KeyEvent>(&ev)) keys.push_back(key->ch);
+    }
+
+    PtyPair& peer;
+    int frames{0};
+    std::string wire;
+    std::vector<char32_t> keys;
+  } app{pty};
+
+  REQUIRE(app.configure());
+  REQUIRE(app.run() == 0);
+  CHECK(app.keys == std::vector<char32_t>{U't'});
 }
 
 TEST_CASE("App: headless frames never read a cooked blocking terminal",
