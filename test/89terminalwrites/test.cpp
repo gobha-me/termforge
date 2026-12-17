@@ -15,6 +15,16 @@
 
 #include "termforge/core/terminal.hpp"
 
+// These GNU extensions are not implied by a Linux kernel (e.g. musl).
+#if defined(__linux__) && defined(__GLIBC__) && defined(_GNU_SOURCE)
+#if __GLIBC_PREREQ(2, 11)
+#define TERMFORGE_HAS_PTHREAD_SIGQUEUE
+#endif
+#if __GLIBC_PREREQ(2, 18)
+#define TERMFORGE_HAS_PTHREAD_DEFAULTS
+#endif
+#endif
+
 namespace {
 
 using namespace std::chrono_literals;
@@ -54,6 +64,11 @@ enum class PipeSignal {
 };
 
 #if defined(__linux__)
+#ifdef TERMFORGE_HAS_PTHREAD_SIGQUEUE
+constexpr bool kCanTagThread = true;
+#else
+constexpr bool kCanTagThread = false;
+#endif
 constexpr int kThreadToken = 101;
 constexpr int kProcessToken = 102;
 
@@ -78,7 +93,8 @@ auto check_pending_count(PipeSignal signal, int expected_count) -> int {
     }
   }
   if (count != expected_count) return 30 + count;
-  if (saw_thread_token != (signal == PipeSignal::BothPending) ||
+  const bool tagged_thread = kCanTagThread && signal == PipeSignal::BothPending;
+  if (saw_thread_token != tagged_thread ||
       saw_process_token != (signal == PipeSignal::QueuedProcessPending))
     return 35;
   return 0;
@@ -119,10 +135,15 @@ auto exercise(bool socket, Path path, PipeSignal signal) -> int {
     return 12;
 #if defined(__linux__)
   if (process_pending && ::kill(::getpid(), SIGPIPE) != 0) return 12;
-  if (signal == PipeSignal::BothPending &&
-      ::pthread_sigqueue(::pthread_self(), SIGPIPE,
-                         sigval{.sival_int = kThreadToken}) != 0)
-    return 12;
+  if (signal == PipeSignal::BothPending) {
+#ifdef TERMFORGE_HAS_PTHREAD_SIGQUEUE
+    if (::pthread_sigqueue(::pthread_self(), SIGPIPE,
+                           sigval{.sival_int = kThreadToken}) != 0)
+      return 12;
+#else
+    if (::pthread_kill(::pthread_self(), SIGPIPE) != 0) return 12;
+#endif
+  }
   if (queued_process &&
       ::sigqueue(::getpid(), SIGPIPE, sigval{.sival_int = kProcessToken}) != 0)
     return 12;
@@ -196,9 +217,13 @@ auto exercise(bool socket, Path path, PipeSignal signal) -> int {
 }
 
 void check_child(bool socket, Path path,
-                 PipeSignal signal = PipeSignal::Default) {
+                 PipeSignal signal = PipeSignal::Default,
+                 void (*configure_host)() = nullptr) {
   const pid_t child = ::fork();
-  if (child == 0) ::_exit(exercise(socket, path, signal));
+  if (child == 0) {
+    if (configure_host != nullptr) configure_host();
+    ::_exit(exercise(socket, path, signal));
+  }
   REQUIRE(child > 0);
 
   const auto deadline = std::chrono::steady_clock::now() + 2s;
@@ -297,5 +322,49 @@ TEST_CASE("Terminal preserves the separate Linux SIGPIPE queues",
   SECTION("process-directed SIGPIPE with a queued value") {
     check_child(socket, path, PipeSignal::QueuedProcessPending);
   }
+}
+#endif
+
+#ifdef TERMFORGE_HAS_PTHREAD_DEFAULTS
+TEST_CASE("Terminal control writes are independent of host pthread defaults",
+          "[terminal-writes][regression][pthread-defaults]") {
+  const bool socket = GENERATE(false, true);
+  const Path path =
+      GENERATE(Path::Healthy, Path::DisconnectedEntry, Path::DisconnectedLeave);
+  CAPTURE(socket, path == Path::Healthy, path == Path::DisconnectedEntry);
+
+  SECTION("detached threads") {
+    check_child(socket, path, PipeSignal::Default, [] {
+      // Make a null-attribute launch fail before it can run a detached
+      // writer against borrowed storage. Missing entry bytes then expose
+      // the dependency without racing the writer or joining a detached id.
+      cpu_set_t none;
+      CPU_ZERO(&none);
+      pthread_attr_t attr;
+      if (::pthread_attr_init(&attr) != 0 ||
+          ::pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) != 0 ||
+          ::pthread_attr_setaffinity_np(&attr, sizeof(none), &none) != 0 ||
+          ::pthread_setattr_default_np(&attr) != 0 ||
+          ::pthread_attr_destroy(&attr) != 0)
+        ::_exit(36);
+    });
+  }
+
+#ifdef PTHREAD_ATTR_NO_SIGMASK_NP
+  SECTION("explicitly unblocked SIGPIPE") {
+    const auto signal = GENERATE(PipeSignal::Default, PipeSignal::BothPending);
+    CAPTURE(signal == PipeSignal::BothPending);
+    check_child(socket, path, signal, [] {
+      sigset_t empty;
+      ::sigemptyset(&empty);
+      pthread_attr_t attr;
+      if (::pthread_attr_init(&attr) != 0 ||
+          ::pthread_attr_setsigmask_np(&attr, &empty) != 0 ||
+          ::pthread_setattr_default_np(&attr) != 0 ||
+          ::pthread_attr_destroy(&attr) != 0)
+        ::_exit(37);
+    });
+  }
+#endif
 }
 #endif

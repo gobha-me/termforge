@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 
 #include <cerrno>
 #include <chrono>
@@ -389,6 +390,13 @@ auto contains(const char* value, const char* needle) -> bool {
          std::string{value}.find(needle) != std::string::npos;
 }
 
+// This private, joinable thread has one owner and cannot wait on its
+// creator. A failed join would violate that invariant. Neither returning
+// nor unwinding past the borrowed buffer and descriptor is then safe.
+void join_control_writer(pthread_t writer) {
+  if (::pthread_join(writer, nullptr) != 0) std::terminate();
+}
+
 // A pipe write generates a thread-directed SIGPIPE. Let it expire with the
 // writer thread, since a signal wait can also dequeue a caller's process-wide
 // SIGPIPE. Start the writer with signals blocked so it cannot take delivery of
@@ -403,42 +411,63 @@ auto isolated_control_write(int fd, const char* data, std::size_t size)
     int error{};
   } write{fd, data, size};
 
+  const auto run = [](void* context) -> void* {
+    auto& request = *static_cast<Write*>(context);
+    request.count = ::write(request.fd, request.data, request.size);
+    request.error = errno;
+    return nullptr;
+  };
+
   sigset_t blocked{}, previous{};
-  ::sigfillset(&blocked);
+  if (::sigfillset(&blocked) != 0) return -1;
   const int mask_error = ::pthread_sigmask(SIG_BLOCK, &blocked, &previous);
   if (mask_error != 0) {
     errno = mask_error;
     return -1;
   }
+  const auto restore_mask = [&] {
+    if (::pthread_sigmask(SIG_SETMASK, &previous, nullptr) != 0)
+      std::terminate();
+  };
+
+  // Null attributes can select host-defined detached threads or even a
+  // different signal mask. Fresh attributes without a mask override inherit
+  // the creator's blocked mask from the first instruction of the writer.
   pthread_t writer;
-  const int start_error = ::pthread_create(
-      &writer, nullptr,
-      [](void* context) -> void* {
-        auto& request = *static_cast<Write*>(context);
-        request.count = ::write(request.fd, request.data, request.size);
-        request.error = errno;
-        return nullptr;
-      },
-      &write);
+  pthread_attr_t attr;
+  int start_error = ::pthread_attr_init(&attr);
+  int destroy_error = 0;
+  if (start_error == 0) {
+    start_error = ::pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_JOINABLE);
+    if (start_error == 0)
+      start_error = ::pthread_create(&writer, &attr, run, &write);
+    destroy_error = ::pthread_attr_destroy(&attr);
+  }
   if (start_error != 0) {
-    (void)::pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+    restore_mask();
     // Thread exhaustion cannot be resolved by polling a writable fd.
     errno = start_error == EAGAIN ? ENOMEM : start_error;
     return -1;
   }
 
-  // The writer borrows this stack and the endpoint. If the caller is
-  // cancelled at join, cancel the write and join before either can expire.
+  // Cancellation at join leaves the writer joinable. Cancel a blocking
+  // write and join even if the writer already exited (ESRCH).
   pthread_cleanup_push(
       [](void* context) {
         const auto thread = *static_cast<pthread_t*>(context);
-        (void)::pthread_cancel(thread);
-        (void)::pthread_join(thread, nullptr);
+        const int error = ::pthread_cancel(thread);
+        if (error != 0 && error != ESRCH) std::terminate();
+        join_control_writer(thread);
       },
       &writer);
-  (void)::pthread_sigmask(SIG_SETMASK, &previous, nullptr);
-  (void)::pthread_join(writer, nullptr);
+  restore_mask();
+  join_control_writer(writer);
   pthread_cleanup_pop(0);
+  if (destroy_error != 0) {
+    // The write may already have happened. Never retry a cleanup failure.
+    errno = EIO;
+    return -1;
+  }
   errno = write.error;
   return write.count;
 }
