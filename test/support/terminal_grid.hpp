@@ -5,7 +5,7 @@
 // APC assertions can prove which image commands were sent, but #201's damage
 // lives in the ordinary terminal cell grid. This deliberately-small emulator
 // understands only the output TermForge needs for that claim: CUP, SGR,
-// printable ASCII, and Kitty's specified U+10EEEE placeholder grapheme. APC
+// printable ASCII, U+2580 half blocks, and Kitty's U+10EEEE placeholder. APC
 // payloads are skipped as opaque strings. The placeholder bytes are repeated
 // here independently rather than imported from KittyDriver, so an internally
 // consistent typo in the driver and its tests cannot agree with itself (#199).
@@ -16,6 +16,8 @@
 #include <string_view>
 #include <vector>
 
+#include "termforge/core/types.hpp"
+
 namespace tfsupport {
 
 struct TerminalCell {
@@ -23,6 +25,15 @@ struct TerminalCell {
   int fg{-1};
   int bg{-1};
   bool bold{false};
+  termforge::Attr attrs{termforge::Attr::None};
+
+  [[nodiscard]] auto display_fg() const noexcept -> int {
+    return any(attrs & termforge::Attr::Reverse) ? bg : fg;
+  }
+
+  [[nodiscard]] auto display_bg() const noexcept -> int {
+    return any(attrs & termforge::Attr::Reverse) ? fg : bg;
+  }
 
   [[nodiscard]] auto placeholder() const noexcept -> bool {
     return text == "\xF4\x8E\xBB\xAE"; // U+10EEEE
@@ -54,6 +65,11 @@ class TerminalGrid {
         // no cells. KittyDriver emits exactly two after every placeholder.
         i += utf8_size(wire, i);
         i += utf8_size(wire, i);
+        continue;
+      }
+      if (wire.compare(i, 3, "\xE2\x96\x80") == 0) {
+        put("\xE2\x96\x80"); // U+2580
+        i += 3;
         continue;
       }
       const unsigned char ch = static_cast<unsigned char>(wire[i]);
@@ -114,15 +130,7 @@ class TerminalGrid {
       m_x = (p.size() < 2 || p[1] == 0 ? 1 : p[1]) - 1;
     } else if (final == 'm') {
       for (std::size_t n = 0; n < p.size(); ++n) {
-        if (p[n] == 0) {
-          m_fg = m_bg = -1;
-          m_bold = false;
-        } else if (p[n] == 1) {
-          m_bold = true;
-        } else if (p[n] == 22) {
-          m_bold = false;
-        } else if ((p[n] == 38 || p[n] == 48) && n + 2 < p.size() &&
-                   p[n + 1] == 5) {
+        if ((p[n] == 38 || p[n] == 48) && n + 2 < p.size() && p[n + 1] == 5) {
           (p[n] == 38 ? m_fg : m_bg) = p[n + 2];
           n += 2;
         } else if ((p[n] == 38 || p[n] == 48) && n + 4 < p.size() &&
@@ -130,10 +138,33 @@ class TerminalGrid {
           const int rgb = (p[n + 2] << 16) | (p[n + 3] << 8) | p[n + 4];
           (p[n] == 38 ? m_fg : m_bg) = rgb;
           n += 4;
+        } else {
+          apply_sgr(p[n]);
         }
       }
     }
     return end + 1;
+  }
+
+  auto apply_sgr(int code) -> void {
+    using termforge::Attr;
+    switch (code) {
+      case 0:
+        m_fg = m_bg = -1;
+        m_attrs = Attr::None;
+        break;
+      case 1: m_attrs |= Attr::Bold; break;
+      case 2: m_attrs |= Attr::Dim; break;
+      case 3: m_attrs |= Attr::Italic; break;
+      case 4: m_attrs |= Attr::Underline; break;
+      case 7: m_attrs |= Attr::Reverse; break;
+      case 9: m_attrs |= Attr::Strike; break;
+      case 22: m_attrs &= ~(Attr::Bold | Attr::Dim); break;
+      case 23: m_attrs &= ~Attr::Italic; break;
+      case 24: m_attrs &= ~Attr::Underline; break;
+      case 27: m_attrs &= ~Attr::Reverse; break;
+      case 29: m_attrs &= ~Attr::Strike; break;
+    }
   }
 
   auto put(std::string_view text) -> void {
@@ -144,7 +175,8 @@ class TerminalGrid {
       cell.text = text;
       cell.fg = m_fg;
       cell.bg = m_bg;
-      cell.bold = m_bold;
+      cell.attrs = m_attrs;
+      cell.bold = any(m_attrs & termforge::Attr::Bold);
     }
     ++m_x;
   }
@@ -156,7 +188,7 @@ class TerminalGrid {
   int m_y{0};
   int m_fg{-1};
   int m_bg{-1};
-  bool m_bold{false};
+  termforge::Attr m_attrs{termforge::Attr::None};
 };
 
 } // namespace tfsupport
