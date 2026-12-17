@@ -168,6 +168,10 @@ auto AnsiRgbDriver::draw_rgba(Rect cells, std::span<const std::byte> rgba,
     }
   }
 
+  // RGB changes leave text attributes active. A refused frame may also have
+  // left the previous text rendition in effect.
+  if (m_cur_attrs == kAttrsUnknown || m_cur_attrs > 0) m_buf += "\033[0m";
+
   // Track the active SGR to coalesce runs of identical color.
   int cur_fg = -1, cur_bg = -1;
   const auto rgb_id = [](const Pixel& p) {
@@ -232,7 +236,8 @@ auto AnsiRgbDriver::draw_rgba(Rect cells, std::span<const std::byte> rgba,
     detail::advance_cursor(m_cursor_known, m_cursor_x, cover_w);
   }
   m_buf += "\033[0m";
-  m_cur_fg = m_cur_bg = m_cur_attrs = -1; // reset invalidated the SGR state
+  m_cur_fg = m_cur_bg = -1;
+  m_cur_attrs = kAttrsUnset;
   return {};
 }
 
@@ -248,10 +253,10 @@ void AnsiRgbDriver::flush() {
   m_buf.clear();
   m_cursor_known = false;
   if (!accepted) {
-    // The terminal retained the rendition from the last accepted frame, not
-    // the colors/attributes projected while assembling this refused one.
-    // Unknown is conservative: the retry begins with a complete SGR setup.
-    m_cur_fg = m_cur_bg = m_cur_attrs = -1;
+    // The terminal may still have the last accepted rendition. Both the
+    // text and raster paths need to establish SGR before printing again.
+    m_cur_fg = m_cur_bg = -1;
+    m_cur_attrs = kAttrsUnknown;
   }
 }
 

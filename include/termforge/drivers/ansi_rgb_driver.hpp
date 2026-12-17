@@ -84,10 +84,12 @@ class AnsiRgbDriver final : public TerminalDriver {
   std::string m_buf;
   int m_cur_fg{-1}; // active SGR foreground, -1 = no SGR emitted yet
   int m_cur_bg{-1}; // active SGR background
-  // Active SGR attributes (#62) as the Attr bitmask's underlying value, -1 =
-  // none emitted yet. Tracked so a run breaks (and resets) on an attr change
-  // exactly like a color change  a leaked SGR 1 is a visible bug.
-  int m_cur_attrs{-1};
+  // Active SGR attributes (#62) as the Attr bitmask's underlying value.
+  // The text cache starts unset and becomes unset again after a raster reset.
+  // A refused write makes the terminal's rendition unknown.
+  static constexpr int kAttrsUnset = -1;
+  static constexpr int kAttrsUnknown = -2;
+  int m_cur_attrs{kAttrsUnset};
   bool m_cursor_known{false};
   int m_cursor_x{0};
   int m_cursor_y{0};
