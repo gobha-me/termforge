@@ -446,12 +446,9 @@ class App {
   // Do not write to screen() from here: by the time this hook runs App has
   // already diffed the Screen for THIS frame, so a cell written now is lost
   // from this write and smuggled into the next frame's diff.
-  // (restore_backdrop() cannot rescue one -- it is a no-op
-  // whenever this hook is reached, since it only has work under a Fill/Dim
-  // overlay and an overlay suppresses the hook.) Do not call flush() either:
-  // the frame's single write is frame_step's Renderer::flush() after this
-  // hook returns, and an extra flush splits the frame back into multiple
-  // writes and turns the driver's exact frame boundary back into a guess.
+  // Do not call flush() either. The frame's single write is frame_step's
+  // Renderer::flush() after this hook returns. An extra flush splits the frame
+  // into multiple writes and loses the driver's exact frame boundary.
   //
   // An exception leaves here the way one from on_render does -- out through
   // frame_step, run_loop's catch, on_stop() and teardown(), and on to the
@@ -1048,11 +1045,10 @@ class App {
   // its backdrop, then draw it. Called by run() between on_render and
   // present. Protected so a test can drive the draw pass without a tty.
   //
-  // A backdrop is destructive and the Screen persists across frames, so the
-  // pass snapshots what it is about to damage and run() calls
-  // restore_backdrop() once the frame has been presented. Net effect: the
-  // overlay pass leaves no trace in the Screen, and an app that repaints only
-  // part of it each frame does not slowly go black under a dim dialog.
+  // A nonempty stack snapshots the app's cells before any backdrop or
+  // widget draw, including for Backdrop::None. After the renderer queues the
+  // composed frame, restore_backdrop() restores the cells and their text for
+  // the next on_render.
   auto render_overlays(Screen& screen) -> void;
   auto restore_backdrop(Screen& screen) -> void;
 
@@ -1462,8 +1458,8 @@ class App {
     OverlayOptions opts;
   };
   std::vector<OverlayEntry> m_overlays;
-  // The frame as the app drew it, saved before a backdrop damages it and put
-  // back after present. Empty whenever no backdrop was applied this frame.
+  // The app's cells and text, saved before the first overlay and restored
+  // after present().
   struct BackdropCell {
     Cell cell;
     std::string text;

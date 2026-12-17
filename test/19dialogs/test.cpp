@@ -16,17 +16,22 @@ using namespace tfsupport;
 // screen too small to hold anything.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include "support/events.hpp"
+#include "support/terminal_grid.hpp"
 #include "termforge/core/app.hpp"
 #include "termforge/core/screen.hpp"
 #include "termforge/core/types.hpp"
+#include "termforge/drivers/ansi_rgb_driver.hpp"
 #include "termforge/widgets/button.hpp"
 #include "termforge/widgets/checkbox.hpp"
 #include "termforge/widgets/dialog.hpp"
@@ -1479,6 +1484,137 @@ TEST_CASE("App: Backdrop::Fill owns spilled text until restore",
   REQUIRE(screen.text_at(0, 0) == cluster);
   REQUIRE(screen.at(0, 0).fg == fg);
   REQUIRE(screen.at(0, 0).bg == bg);
+}
+
+namespace {
+
+constexpr std::string_view base_text = "BASE";
+constexpr std::string_view base_spill = "a\xCC\x81\xCC\x80";
+constexpr Rgb base_fg{0x80, 0x60, 0x40};
+constexpr Rgb base_bg{0x20, 0x40, 0x60};
+constexpr Rgb overlay_fg{0x60, 0x40, 0x20};
+constexpr Rgb overlay_bg{0x40, 0x20, 0x10};
+
+class TextOverlay final : public Widget {
+ public:
+  TextOverlay(int x, std::string_view text) : m_x(x), m_text(text) {}
+
+  auto draw(Screen& screen) -> void override {
+    screen.write_text(m_x, 0, m_text, overlay_fg, overlay_bg);
+  }
+
+ private:
+  int m_x;
+  std::string_view m_text;
+};
+
+class OverlayRepaintApp final : public App {
+ public:
+  explicit OverlayRepaintApp(Backdrop upper_backdrop)
+      : m_upper_backdrop(upper_backdrop) {}
+
+  auto on_tick(std::chrono::duration<double>) -> void override {
+    if (m_frame == 1) {
+      push_overlay(m_lower, {Backdrop::None});
+      if (m_upper_backdrop != Backdrop::None)
+        push_overlay(m_upper, {m_upper_backdrop});
+    }
+    if (m_frame == 2) {
+      if (m_upper_backdrop != Backdrop::None) pop_overlay();
+      pop_overlay();
+    }
+  }
+
+  auto on_render(Screen& screen) -> void override {
+    if (m_frame++ == 0) {
+      screen.write_text(0, 0, base_text, base_fg, base_bg,
+                        termforge::Attr::Bold);
+      screen.write_text(4, 0, base_spill, base_fg, base_bg,
+                        termforge::Attr::Bold);
+      return;
+    }
+
+    // Observe the persistent Screen and leave the covered cells untouched.
+    INFO("on_render invocation " << m_frame);
+    for (int x = 0; x < 5; ++x) {
+      const auto expected = x < 4 ? base_text.substr(x, 1) : base_spill;
+      CHECK(screen.text_at(x, 0) == expected);
+      CHECK(screen.at(x, 0).fg == base_fg);
+      CHECK(screen.at(x, 0).bg == base_bg);
+      CHECK(screen.at(x, 0).attrs == termforge::Attr::Bold);
+    }
+  }
+
+ private:
+  Backdrop m_upper_backdrop;
+  TextOverlay m_lower{0, "TEMPx"};
+  TextOverlay m_upper{6, "TOP"};
+  int m_frame{0};
+};
+
+} // namespace
+
+TEST_CASE("App: popping overlays restores persistent cells on the wire",
+          "[overlay][restore-cells]") {
+  const auto upper_backdrop =
+      GENERATE(Backdrop::None, Backdrop::Dim, Backdrop::Fill);
+  CAPTURE(static_cast<int>(upper_backdrop));
+
+  std::string wire;
+  std::vector<std::string> frames;
+  OverlayRepaintApp app{upper_backdrop};
+  app.set_frame_ms(0);
+  app.set_render_mode(termforge::RenderMode::Demand);
+  app.set_frame_observer([&](const termforge::FrameObservation&) {
+    frames.push_back(std::exchange(wire, {}));
+  });
+  app.test_run_frames(3, 9, 1, &wire,
+                      std::make_unique<termforge::AnsiRgbDriver>());
+
+  REQUIRE(frames.size() == 3);
+  TerminalGrid terminal{9, 1};
+  const auto check_base = [&] {
+    // TerminalGrid reads the ASCII base of the combining grapheme. Check its
+    // complete bytes separately in each frame that paints it.
+    CHECK(terminal.row_text(0) == "BASEa    ");
+    for (int x = 0; x < 5; ++x) {
+      CHECK(terminal.at(x, 0).fg == 0x806040);
+      CHECK(terminal.at(x, 0).bg == 0x204060);
+      CHECK(terminal.at(x, 0).bold);
+    }
+  };
+
+  terminal.feed(frames[0]);
+  CHECK(frames[0].contains(base_spill));
+  check_base();
+
+  terminal.feed(frames[1]);
+  CHECK_FALSE(frames[1].contains(base_spill));
+  switch (upper_backdrop) {
+    case Backdrop::None:
+      CHECK(terminal.row_text(0) == "TEMPx    ");
+      CHECK(terminal.at(0, 0).fg == 0x604020);
+      CHECK(terminal.at(0, 0).bg == 0x402010);
+      break;
+    case Backdrop::Dim:
+      CHECK(terminal.row_text(0) == "TEMPx TOP");
+      CHECK(terminal.at(0, 0).fg == 0x302010);
+      CHECK(terminal.at(0, 0).bg == 0x201008);
+      CHECK(terminal.at(6, 0).fg == 0x604020);
+      break;
+    case Backdrop::Fill:
+      CHECK(terminal.row_text(0) == "      TOP");
+      CHECK(terminal.at(0, 0).fg == 0xE0E0F0);
+      CHECK(terminal.at(0, 0).bg == 0x0A0A14);
+      CHECK(terminal.at(6, 0).fg == 0x604020);
+      break;
+  }
+  CHECK_FALSE(terminal.at(0, 0).bold);
+
+  CHECK(frames[2].contains(base_text));
+  CHECK(frames[2].contains(base_spill));
+  terminal.feed(frames[2]);
+  check_base();
 }
 
 namespace {

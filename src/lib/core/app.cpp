@@ -2382,6 +2382,7 @@ auto App::dispatch_event(const Event& ev) -> void {
 auto App::render_overlays(Screen& screen) -> void {
   m_backdrop_backup.clear();
   if (m_overlays.empty()) return;
+  save_backdrop(screen);
 
   // Walk a snapshot: an overlay's draw() may legally push or pop (a toast
   // that expires as it renders), and mutating the vector mid-walk would
@@ -2393,14 +2394,10 @@ auto App::render_overlays(Screen& screen) -> void {
 
     switch (entry.opts.backdrop) {
       case Backdrop::Fill:
-        save_backdrop(screen);
         screen.fill_rect(0, 0, screen.cols(), screen.rows(), Cell{}.fg,
                          Cell{}.bg);
         break;
-      case Backdrop::Dim:
-        save_backdrop(screen);
-        dim_screen(screen);
-        break;
+      case Backdrop::Dim: dim_screen(screen); break;
       case Backdrop::None: break;
     }
     entry.widget->draw(screen);
@@ -2413,12 +2410,8 @@ auto App::render_overlays(Screen& screen) -> void {
 }
 
 auto App::save_backdrop(const Screen& screen) -> void {
-  // Snapshot once per frame, before the first backdrop touches anything.
-  // A backdrop is destructive — Dim halves every channel, Fill blanks every
-  // cell — and the Screen persists across frames, so without this the damage
-  // compounds: a cell the app does not repaint every frame gets halved again
-  // and again until it is black, and stays that way after the dialog closes.
-  if (!m_backdrop_backup.empty()) return;
+  // Own the text bytes because present() may reclaim spills that the
+  // composited frame no longer references.
   m_backdrop_backup.reserve(
       static_cast<std::size_t>(screen.cols()) *
       static_cast<std::size_t>(screen.rows() > 0 ? screen.rows() : 0));
@@ -2429,9 +2422,8 @@ auto App::save_backdrop(const Screen& screen) -> void {
 }
 
 auto App::restore_backdrop(Screen& screen) -> void {
-  // Put the frame back the way the app left it, now that the dimmed/filled
-  // version is on the wire. The overlay pass is then non-destructive: what
-  // on_render sees next frame is exactly what it drew last frame.
+  // The renderer has queued the composited diff. Restore the app's cells
+  // for the next on_render.
   if (m_backdrop_backup.empty()) return;
   std::size_t i = 0;
   for (int y = 0; y < screen.rows(); ++y) {
