@@ -46,13 +46,27 @@ auto Screen::resize(int cols, int rows) -> void {
                          static_cast<std::size_t>(rows));
   const int copy_cols = std::min(m_cols, cols);
   const int copy_rows = std::min(m_rows, rows);
-  for (int r = 0; r < copy_rows; ++r)
-    for (int c = 0; c < copy_cols; ++c)
-      next[static_cast<std::size_t>(r) * static_cast<std::size_t>(cols) +
-           static_cast<std::size_t>(c)] =
-          m_cells[static_cast<std::size_t>(r) *
-                      static_cast<std::size_t>(m_cols) +
-                  static_cast<std::size_t>(c)];
+  const bool can_clip_wide = cols > 0 && cols < m_cols;
+  for (int r = 0; r < copy_rows; ++r) {
+    const auto next_row =
+        static_cast<std::size_t>(r) * static_cast<std::size_t>(cols);
+    const auto old_row =
+        static_cast<std::size_t>(r) * static_cast<std::size_t>(m_cols);
+    for (int c = 0; c < copy_cols; ++c) {
+      const auto col = static_cast<std::size_t>(c);
+      next[next_row + col] = m_cells[old_row + col];
+    }
+    if (can_clip_wide) {
+      // Use the base code point just as write_text does. Cell edits can
+      // leave a stale continuation or replace the continuation of a wide lead.
+      Cell& edge = next[next_row + static_cast<std::size_t>(cols - 1)];
+      char32_t base = 0;
+      std::size_t len = 0;
+      if (detail::utf8_decode(cell_text(edge), base, len) &&
+          detail::char_width(base) == 2)
+        set_text(edge, " ");
+    }
+  }
   m_cols = cols;
   m_rows = rows;
   m_cells = std::move(next);
