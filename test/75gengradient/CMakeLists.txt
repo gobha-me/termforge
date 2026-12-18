@@ -20,6 +20,10 @@ if (${PROJECT_NAME}_TOOLS)
       "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/negative-dimensions"
       -P "${CMAKE_CURRENT_LIST_DIR}/assert_negative_dimensions.cmake"
   )
+  add_test(NAME gen-gradient-cli
+    COMMAND bash "${CMAKE_CURRENT_LIST_DIR}/assert_cli.sh"
+      "$<TARGET_FILE:gen_gradient>" "${CMAKE_COMMAND}"
+  )
 endif ()
 
 target_link_libraries(75gengradient-test
