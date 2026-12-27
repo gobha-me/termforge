@@ -1468,7 +1468,7 @@ class App {
     bool awaiting_terminal{false};
     std::uint64_t expected_revision{0};
     Rect acknowledgement_rect{};
-    std::uint64_t acknowledgement_content_revision{0};
+    std::optional<std::uint64_t> acknowledgement_content_revision{};
     std::optional<Extent> acknowledgement_preferred_extent{};
 
     // Changes queued into the current driver frame become accepted state only
@@ -1489,6 +1489,8 @@ class App {
     std::uint64_t ansi_writer{0};
     std::uint64_t pending_ansi_writer{0};
     std::uint64_t ansi_content_revision{0};
+    std::uint64_t ansi_raw_hash{0};
+    std::optional<std::uint64_t> pending_ansi_raw_hash{};
     std::set<AnsiCell> ansi_recovery_cells{};
     std::optional<std::set<AnsiCell>> pending_ansi_recovery_cells{};
     bool touched_wire{false};

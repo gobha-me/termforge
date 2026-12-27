@@ -33,6 +33,7 @@
 #include "core/pixel_viewport.hpp"
 #include "detail/encoded.hpp"
 #include "detail/keyboard.hpp"
+#include "detail/payload_hash.hpp"
 #include "detail/placement.hpp"
 #include "detail/requirements.hpp"
 #include "detail/sample.hpp"
@@ -2719,6 +2720,8 @@ auto App::collect_widget_pixels(Widget& widget, std::optional<Rect> viewport)
       retained.awaiting_terminal = false;
       const auto preferred_extent = std::exchange(
           retained.acknowledgement_preferred_extent, std::nullopt);
+      const auto content_revision = std::exchange(
+          retained.acknowledgement_content_revision, std::nullopt);
       if (!status.content_ready ||
           status.content_revision < retained.expected_revision) {
         // A rejected edit leaves the previous accepted root available.
@@ -2728,10 +2731,9 @@ auto App::collect_widget_pixels(Widget& widget, std::optional<Rect> viewport)
       retained.content_ready = true;
       retained.recreate = false;
       if (preferred_extent) retained.preferred_extent = *preferred_extent;
-      if (state.content_revision == retained.acknowledgement_content_revision) {
-        widget.pixel_region_acknowledged(
-            retained.acknowledgement_rect,
-            retained.acknowledgement_content_revision);
+      if (content_revision && state.content_revision == *content_revision) {
+        widget.pixel_region_acknowledged(retained.acknowledgement_rect,
+                                         *content_revision);
       }
       state = widget.pixel_region_state(region);
     };
@@ -3567,6 +3569,8 @@ auto App::flush_pixel_regions() -> void {
     const auto preferred_extent = raw != nullptr && *raw != nullptr
                                       ? std::optional{pr.preferred_extent}
                                       : std::nullopt;
+    const bool preference_changed =
+        preferred_extent && *preferred_extent != state.preferred_extent;
     const bool has_payload = (raw != nullptr && *raw != nullptr) ||
                              (encoded != nullptr && *encoded != nullptr);
     const bool next_encoded = has_payload ? encoded != nullptr : state.encoded;
@@ -3594,7 +3598,14 @@ auto App::flush_pixel_regions() -> void {
           !state.content_ready || pr.content_dirty || state.recreate ||
           identity_changed ||
           (track_ansi && state.ansi_content_revision != pr.content_revision);
-      if (submit_content || placement_changed) {
+      const auto raw_hash = preferred_extent
+                                ? std::optional{detail::payload_hash(
+                                      std::as_bytes((*raw)->pixels()),
+                                      next_extent, ImageFormat::Rgba32)}
+                                : std::nullopt;
+      const bool refresh_raster =
+          preference_changed && raw_hash != state.ansi_raw_hash;
+      if (submit_content || placement_changed || refresh_raster) {
         // A null borrowed view is a fallback request, even when a previously
         // clean declaration acquired a new mapping at submission.
         if (!has_payload) {
@@ -3619,6 +3630,7 @@ auto App::flush_pixel_regions() -> void {
           continue;
         }
         pr.ansi_emitted = track_ansi;
+        state.pending_ansi_raw_hash = raw_hash;
         // ANSI viewport placement is projected until the sink accepts it.
         // On refusal the next frame already forces a raster repaint. Keep
         // accepted visibility and leave clean content out of the retry ack.
@@ -3632,9 +3644,8 @@ auto App::flush_pixel_regions() -> void {
           state.pending_content_revision = pr.content_revision;
         }
       }
-      // A validated producer declaration can change with the wire placement
-      // still current. Commit it at the write boundary even when no draw was
-      // needed, without acknowledging content that did not change.
+      // The hash lets a new preference reuse the accepted raster when its
+      // bytes match. Commit the preference at the same boundary as a draw.
       state.pending_preferred_extent = preferred_extent;
       state.pending_visible = true;
       state.pending_producer_rect = pr.producer_rect;
@@ -3700,8 +3711,10 @@ auto App::flush_pixel_regions() -> void {
       pending_terminal = status.update_pending;
       expected_revision =
           status.content_revision + (status.update_pending ? 1u : 0u);
-    } else if (submit_content && has_payload && !state.recreate &&
-               !identity_changed) {
+    } else if ((submit_content || preference_changed) && has_payload &&
+               !state.recreate && !identity_changed) {
+      // The preferred extent can change the raster without changing its
+      // actual extent or producer revision. The driver deduplicates edits.
       const auto prior = m_driver->pinned_image_status(state.pin);
       std::expected<void, ErrorEvent> replaced;
       if (raw != nullptr) {
@@ -3721,9 +3734,8 @@ auto App::flush_pixel_regions() -> void {
       }
     }
     if (!content_ok) {
-      // Preserve the last accepted frame when replacement was refused. The
-      // producer stays dirty, but the existing placement need not turn into a
-      // hole while it waits for a retry.
+      // Keep the last accepted placement visible while the producer's content
+      // or preference is still eligible for a retry.
       if (state.visible && state.destination == pr.destination &&
           state.placement == pr.placement) {
         if (auto kept = m_driver->retain_pinned(pr.destination, state.pin,
@@ -3778,13 +3790,13 @@ auto App::flush_pixel_regions() -> void {
     state.pending_producer_rect = pr.producer_rect;
     state.pending_destination = pr.destination;
     state.pending_placement = pr.placement;
+    state.pending_terminal = pending_terminal;
+    state.pending_expected_revision = expected_revision;
     if (submit_content) {
       state.pending_content = true;
       state.pending_extent = next_extent;
       state.pending_encoded = next_encoded;
       state.pending_format = next_format;
-      state.pending_terminal = pending_terminal;
-      state.pending_expected_revision = expected_revision;
       state.pending_content_revision = pr.content_revision;
     }
   }
@@ -4226,6 +4238,8 @@ auto App::finish_pixel_frame(bool output_accepted) -> void {
         std::exchange(state.pending_ansi_recovery_cells, std::nullopt);
     const auto preferred_extent =
         std::exchange(state.pending_preferred_extent, std::nullopt);
+    const auto ansi_raw_hash =
+        std::exchange(state.pending_ansi_raw_hash, std::nullopt);
     if (!output_accepted) {
       if (state.frame_start) {
         // The driver restored its committed roots. Restore App's ownership
@@ -4279,8 +4293,18 @@ auto App::finish_pixel_frame(bool output_accepted) -> void {
       state.visible = false;
       state.ansi_recovery_cells.clear();
     }
-    if (preferred_extent && !state.pending_terminal)
+    if (ansi_raw_hash) state.ansi_raw_hash = *ansi_raw_hash;
+    if (state.pending_terminal) {
+      state.awaiting_terminal = true;
+      state.expected_revision = state.pending_expected_revision;
+      state.acknowledgement_rect = state.pending_producer_rect;
+      state.acknowledgement_content_revision =
+          state.pending_content ? std::optional{state.pending_content_revision}
+                                : std::nullopt;
+      state.acknowledgement_preferred_extent = preferred_extent;
+    } else if (preferred_extent) {
       state.preferred_extent = *preferred_extent;
+    }
     if (state.pending_content) {
       if (ansi_writer != 0)
         state.ansi_content_revision = state.pending_content_revision;
@@ -4288,13 +4312,7 @@ auto App::finish_pixel_frame(bool output_accepted) -> void {
       state.encoded = state.pending_encoded;
       state.format = state.pending_format;
       state.recreate = false;
-      if (state.pending_terminal) {
-        state.awaiting_terminal = true;
-        state.expected_revision = state.pending_expected_revision;
-        state.acknowledgement_rect = state.pending_producer_rect;
-        state.acknowledgement_content_revision = state.pending_content_revision;
-        state.acknowledgement_preferred_extent = preferred_extent;
-      } else {
+      if (!state.pending_terminal) {
         state.content_ready = true;
         // The key may be stale only after an unseen region was erased, and
         // those entries are removed before this walk. Seen owners remain alive

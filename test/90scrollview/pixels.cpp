@@ -18,6 +18,7 @@
 #include "support/terminal_grid.hpp"
 #include "termforge/core/app.hpp"
 #include "termforge/core/byte_sink.hpp"
+#include "termforge/core/image_transport.hpp"
 #include "termforge/drivers/fallback_driver.hpp"
 #include "termforge/drivers/kitty_driver.hpp"
 #include "termforge/widgets/scroll_view.hpp"
@@ -561,6 +562,105 @@ TEST_CASE(
       check_crop(placement, {0, 0, 4, 2});
     }
   }
+  REQUIRE(app.errors.size() == 1);
+  CHECK(app.errors.front().source == "sink");
+}
+
+TEST_CASE("ScrollView retries a same-size raw edit after a delayed indirect OK",
+          "[scrollview][pixels][scrollview-resident-resize]") {
+  struct Lease final : ImageTransferLease {
+    auto medium() const noexcept -> ImageTransferMedium override {
+      return ImageTransferMedium::SharedMemory;
+    }
+    auto locator() const noexcept -> std::string_view override {
+      return "/termforge-test-raster";
+    }
+  };
+  struct Transport final : ImageTransport {
+    auto stage(std::span<const std::byte>)
+        -> std::expected<std::unique_ptr<ImageTransferLease>,
+                         ErrorEvent> override {
+      return std::make_unique<Lease>();
+    }
+  };
+
+  constexpr Rect producer{0, 0, 3, 1};
+  constexpr Pixel initial{110, 70, 40, 255};
+  constexpr Pixel updated{20, 130, 50, 255};
+  const Image replacement = tfsupport::solid(6, 2, updated);
+  ScrollPixelApp app;
+  app.plate.art = tfsupport::solid(6, 2, initial);
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
+  app.outer.set_geometry({10, 1, 3, 1});
+  REQUIRE(app.set_size({12, 8, 96, 128}));
+  app.observe_resize = [&](const ResizeEvent& size) {
+    if (size.cell_pixels == Extent{10, 20}) app.plate.art = replacement;
+  };
+  app.paint = [&](Screen& screen, int frame) {
+    app.sink.refuse = frame == 2;
+    app.outer.draw(screen);
+    app.collect(app.outer);
+    CHECK(app.plate.state.content_dirty == (frame < 2));
+  };
+  std::string id;
+  app.set_frame_observer([&](const FrameObservation& observed) {
+    const int frame = app.frame - 1;
+    CAPTURE(frame);
+    REQUIRE(observed.output_accepted == (frame != 2));
+    REQUIRE(app.sink.writes.size() == static_cast<std::size_t>(frame + 1));
+    CHECK(app.sink.accepted.back() == observed.output_accepted);
+    const auto& wire = app.sink.writes.back();
+    const auto uploads = tfsupport::transmit_chunks(tfsupport::apcs(wire));
+    if (frame == 0) {
+      REQUIRE(uploads.size() == 1);
+      CHECK(key_value(uploads[0], "a") == "t");
+      CHECK(key_value(uploads[0], "t") == "s");
+      CHECK(key_value(uploads[0], "q") == "0");
+      CHECK(key_value(uploads[0], "s") == "6");
+      CHECK(key_value(uploads[0], "v") == "2");
+      id = key_value(uploads[0], "i");
+      REQUIRE_FALSE(id.empty());
+      REQUIRE(app.set_size({12, 8, 120, 160}));
+      app.incoming = "\033_Gi=" + id + ",p=1;OK\033\\";
+    } else if (frame == 1) {
+      app.incoming = "\033_Gi=" + id + ";OK\033\\";
+    }
+
+    const auto places = tfsupport::placements(wire);
+    if (frame < 2 || frame == 4) {
+      CHECK(places.empty());
+      if (frame != 0) CHECK(uploads.empty());
+    } else {
+      REQUIRE(places.size() == 1);
+      CHECK(key_value(places[0], "i") == id);
+      check_crop(places[0], {0, 0, 4, 2});
+      CHECK(uploads.size() == 1);
+      if (uploads.size() == 1) {
+        CHECK(key_value(uploads[0], "a") == "f");
+        CHECK(key_value(uploads[0], "r") == "1");
+        CHECK(key_value(uploads[0], "X") == "1");
+        CHECK(key_value(uploads[0], "i") == id);
+        CHECK(key_value(uploads[0], "s") == "6");
+        CHECK(key_value(uploads[0], "v") == "2");
+      }
+      const auto pixels = std::as_bytes(replacement.pixels());
+      CHECK(tfsupport::reassemble(wire) ==
+            std::vector<std::byte>(pixels.begin(), pixels.end()));
+    }
+    CHECK(tfsupport::data_deletes_of(
+              wire, static_cast<std::uint32_t>(std::stoul(id))) == 0);
+  });
+  auto selected = std::make_unique<KittyDriver>();
+  selected->set_placement_mode(KittyDriver::PlacementMode::Classic);
+  selected->set_image_transport(std::make_shared<Transport>());
+  app.run(5, std::move(selected));
+
+  CHECK(app.plate.borrows ==
+        std::vector<std::pair<Rect, Extent>>{
+            {producer, {24, 16}}, {producer, {30, 20}}, {producer, {30, 20}}});
+  CHECK(app.plate.submissions ==
+        std::vector<std::pair<Rect, std::uint64_t>>{{producer, 7}});
   REQUIRE(app.errors.size() == 1);
   CHECK(app.errors.front().source == "sink");
 }
@@ -4604,6 +4704,52 @@ TEST_CASE("ScrollView records a validated ANSI Exact declaration with "
   driver->set_cell_pixel_size({1, 2});
   app.run(9, std::move(driver));
   CHECK(app.errors.empty());
+}
+
+TEST_CASE(
+    "ScrollView repaints a same-size ANSI Exact raster at a new preference",
+    "[scrollview][pixels][scrollview-resident-resize]") {
+  const bool refuse = GENERATE(false, true);
+  constexpr Rect before{1, 0, 2, 1};
+  constexpr Rect after{0, 0, 3, 1};
+  ExactHandoffSlot slot;
+  ScrollPixelApp app;
+  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&slot, {0, 0, 3, 1}}}));
+  app.paint = [&](Screen& screen, int frame) {
+    slot.region = frame == 0 ? before : after;
+    app.outer.set_geometry({frame == 0 ? 2 : 3, 1, 3, 1});
+    if (frame == 1)
+      slot.leaf.art = tfsupport::solid(1, 2, Pixel{25, 66, 113, 255});
+    app.sink.refuse = refuse && frame == 1;
+    app.outer.draw(screen);
+    app.collect(app.outer);
+  };
+
+  tfsupport::TerminalGrid grid(12, 8);
+  app.set_frame_observer([&](const FrameObservation& observed) {
+    const int frame = app.frame - 1;
+    const bool rejected = refuse && frame == 1;
+    CAPTURE(frame, refuse);
+    const auto& wire = coverage_frame(app, grid, observed, !rejected);
+    check_ansi_raster(grid, 3, frame == 0 || rejected ? 0x0c2238 : 0x194271);
+    if (rejected) {
+      auto attempted = grid;
+      attempted.feed(wire);
+      check_ansi_raster(attempted, 3, 0x194271);
+    }
+    if (frame == 3) CHECK(wire.empty());
+  });
+  auto driver = std::make_unique<AnsiRgbDriver>();
+  driver->set_cell_pixel_size({1, 2});
+  app.run(4, std::move(driver));
+
+  REQUIRE(slot.leaf.borrows.size() == (refuse ? 3u : 2u));
+  CHECK(slot.leaf.borrows.front() == std::pair{before, Extent{2, 2}});
+  CHECK(slot.leaf.borrows.back() == std::pair{after, Extent{3, 2}});
+  CHECK(slot.leaf.acknowledgements ==
+        std::vector<std::pair<Rect, std::uint64_t>>{{before, 7}});
+  REQUIRE(app.errors.size() == (refuse ? 1u : 0u));
+  if (refuse) CHECK(app.errors.front().source == "sink");
 }
 
 TEST_CASE("ScrollView reports each ordinary ANSI replay outage once",
