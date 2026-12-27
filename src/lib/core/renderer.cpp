@@ -2,6 +2,10 @@
 
 #include <cstring>
 #include <string_view>
+#include <utility>
+
+#include "detail/utf8.hpp"
+#include "detail/width.hpp"
 
 namespace termforge {
 
@@ -15,10 +19,23 @@ auto Renderer::invalidate() -> void {
 }
 
 auto Renderer::present(const Screen& screen) -> void {
+  present_observed(screen, {});
+}
+
+auto Renderer::emit_cell(int x, int y, std::string_view text, Rgb fg, Rgb bg,
+                         Attr attrs) -> void {
+  // Both the ordinary diff and App's ANSI repair use text from Screen's
+  // sanitized grapheme storage, or a literal space for a clear.
+  m_driver.draw_text(x, y, text, fg, bg, attrs);
+}
+
+auto Renderer::present_observed(const Screen& screen,
+                                const CellWrite& observe) -> void {
   const int cols = screen.cols();
   const int rows = screen.rows();
   const bool full =
       m_prev_cols != cols || m_prev_rows != rows || m_prev.empty();
+  constexpr std::string_view continuation{"\0", 1};
 
   for (int y = 0; y < rows; ++y) {
     const std::size_t row_offset =
@@ -28,25 +45,41 @@ auto Renderer::present(const Screen& screen) -> void {
                     m_prev.data() + row_offset,
                     static_cast<std::size_t>(cols) * sizeof(Cell)) == 0)
       continue;
+    bool repaint_next = false;
     for (int x = 0; x < cols; ++x) {
+      const bool covered = std::exchange(repaint_next, false);
+      const auto index = row_offset + static_cast<std::size_t>(x);
       const Cell& cur = screen.at(x, y);
-      if (!full) {
-        const Cell& prev = m_prev[static_cast<std::size_t>(y) *
-                                      static_cast<std::size_t>(cols) +
-                                  static_cast<std::size_t>(x)];
-        if (cur == prev) continue; // unchanged — skip emission
+      const bool has_next = x + 1 < cols;
+      const bool check_uncover = !full && !covered && cur == m_prev[index];
+      if (check_uncover) {
+        // An unchanged wide lead needs repainting when its tail was replaced.
+        if (!has_next) continue;
+        const Cell& tail = screen.m_cells[index + 1];
+        const Cell& prev_tail = m_prev[index + 1];
+        if (tail == prev_tail || screen.cell_text(tail) != continuation ||
+            screen.cell_text(prev_tail) == continuation)
+          continue;
       }
-      if (cur.blank()) {
-        // Emit a space to clear the cell with its background.
-        m_driver.draw_text(x, y, " ", cur.fg, cur.bg, cur.attrs);
-      } else {
-        const std::string_view text = screen.text_at(x, y);
-        if (text.empty() || text == std::string_view("\0", 1)) continue;
-        // The guard above skips continuation cells of width-2 graphemes,
-        // which hold a single NUL byte (a bare "\0" literal would compare
-        // as an empty C-string and never match).
-        m_driver.draw_text(x, y, text, cur.fg, cur.bg, cur.attrs);
-      }
+      const auto text = cur.blank() ? std::string_view{" "}
+                                    : screen.text_at(x, y);
+      // The lead of a width-two grapheme emits its continuation.
+      if (text.empty() || text == continuation) continue;
+      // Screen stores one base scalar followed only by zero-width marks.
+      char32_t base = 0;
+      std::size_t length = 0;
+      const bool wide = !full && (has_next || covered) &&
+                        detail::utf8_decode(text, base, length) &&
+                        detail::char_width(base) == 2;
+      // A continuation marker can outlive its lead after a cell overwrite.
+      if (check_uncover && !wide) continue;
+      // Replay an unchanged covered cell only if its grapheme fits.
+      if (covered && !has_next && wide && cur == m_prev[index]) continue;
+      emit_cell(x, y, text, cur.fg, cur.bg, cur.attrs);
+      if (observe) observe(x, y, cur, text);
+      // An emitted wide glyph can overwrite its neighbour. Revisit that cell
+      // even if it compares equal, and propagate if it emits another wide glyph.
+      repaint_next = wide && has_next;
       // image_id cells are emitted by graphics drivers via draw_image at the
       // widget layer; the cell renderer skips them here.
     }

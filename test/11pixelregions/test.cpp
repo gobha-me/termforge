@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdint>
 #include <vector>
 
 #include "termforge/core/screen.hpp"
@@ -52,6 +53,70 @@ TEST_CASE("Widget: default pixel submission remains immediate mode",
   // The non-pure acknowledgement hook is a no-op for old widgets.
   m.pixel_region_submitted(Rect{0, 0, 2, 1});
   m.pixel_region_submitted(Rect{0, 0, 2, 1}, 7);
+}
+
+TEST_CASE("Widget preserves direct and nested synchronous pixel credit",
+          "[pixelregions][compatibility][delayed-credit]") {
+  struct Legacy : Widget {
+    using Widget::pixel_region_submitted;
+    int legacy_calls{0};
+    auto draw(Screen&) -> void override {}
+    auto pixel_region_submitted(Rect) noexcept -> void override {
+      ++legacy_calls;
+    }
+  };
+
+  struct Both : Legacy {
+    using Legacy::pixel_region_submitted;
+    int qualified_calls{0};
+    auto pixel_region_submitted(Rect region, std::uint64_t revision) noexcept
+        -> void override {
+      ++qualified_calls;
+      Widget::pixel_region_submitted(region, revision);
+      Widget::pixel_region_submitted(region, revision);
+    }
+  };
+
+  struct OptedIn final : Both {
+    int delayed_calls{0};
+    int nested_forwards{0};
+    auto pixel_region_acknowledged(Rect region, std::uint64_t revision) noexcept
+        -> void override {
+      ++delayed_calls;
+      const int before = legacy_calls;
+      static_cast<Widget&>(*this).pixel_region_submitted(region, revision);
+      nested_forwards = legacy_calls - before;
+    }
+  };
+
+  constexpr Rect region{0, 0, 2, 1};
+  Legacy legacy;
+  Widget& old = legacy;
+  old.pixel_region_acknowledged(region, 0);
+  CHECK(legacy.legacy_calls == 0);
+  old.pixel_region_submitted(region, 0);
+  CHECK(legacy.legacy_calls == 1);
+
+  Both both;
+  Widget& unchanged = both;
+  unchanged.pixel_region_acknowledged(region, 0);
+  CHECK(both.qualified_calls == 0);
+  CHECK(both.legacy_calls == 0);
+
+  OptedIn opted;
+  Widget& widget = opted;
+  widget.pixel_region_acknowledged(region, 0);
+  CHECK(opted.delayed_calls == 1);
+  CHECK(opted.qualified_calls == 1);
+  CHECK(opted.nested_forwards == 2);
+  CHECK(opted.legacy_calls == opted.nested_forwards);
+
+  widget.pixel_region_submitted(region);
+  opted.Widget::pixel_region_submitted(region, 0);
+  widget.pixel_region_submitted(region, 0);
+  CHECK(opted.delayed_calls == 1);
+  CHECK(opted.qualified_calls == 2);
+  CHECK(opted.legacy_calls == 6);
 }
 
 // ── WaveformWidget pixel path ───────────────────────────────────────────────

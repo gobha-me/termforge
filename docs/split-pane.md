@@ -48,5 +48,5 @@ release may be outside it. Explicitly forward mouse events while `dragging()`
 capture. Escape restores the press-time state; blur, resize, geometry change,
 `reset_transient()` and `stop_drag()` end capture silently and keep the current
 value. The app must still route its child content and any enhanced pixel
-regions separately. ScrollView's enforced clipping and source-crop mapping
-belong to a later component, not to this divider.
+regions separately. [ScrollView](scroll-view.md) can live in a pane and owns its own child
+clipping and pixel-region source-crop mapping.

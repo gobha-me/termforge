@@ -111,10 +111,13 @@ class Widget {
   // accepted. A driver refusal or sink rejection is not acknowledged.
   virtual auto pixel_region_submitted(Rect region) noexcept -> void {}
 
-  // Generation-qualified form used by asynchronous opaque submissions. The
-  // default delegates to the original hook for source compatibility.
+  // Synchronous generation-qualified form. The default calls the original hook.
   virtual auto pixel_region_submitted(Rect region,
                                       std::uint64_t revision) noexcept -> void;
+
+  // Delayed terminal credit. The default is a no-op.
+  virtual auto pixel_region_acknowledged(Rect region,
+                                         std::uint64_t revision) noexcept -> void;
 
   // How the returned image maps into this region. Existing widgets inherit
   // Stretch; shipped/pre-rendered pixel grids may opt into Exact.
@@ -211,21 +214,28 @@ placements as well, without acknowledging or mutating their clean source data.
 Omitting a persistent region outside a modal overlay ends its lifetime and
 returns its pin budget. A modal overlay instead suspends only the placement:
 the image data remains resident and is placed again when the overlay closes.
-The producer acknowledgement runs after the frame's one sink write succeeds,
-never merely because bytes were queued. A persistent widget must therefore
-remain alive through that frame's render/write boundary, just as its borrowed
-image must remain valid for the complete pixel pass.
+Synchronous content acceptance calls `pixel_region_submitted(Rect, revision)`
+after the frame's one sink write succeeds. Its default delegates to
+`pixel_region_submitted(Rect)`. A persistent widget remains alive through the
+render/write boundary, and its borrowed image remains valid for the complete
+pixel pass.
 
-Opaque PNG and zlib roots add a second boundary: Kitty must answer `OK` before
-an initial pin is drawable or acknowledged. App keeps the Baseline until that
-reply. An opaque replacement leaves the last accepted root visible and is
-acknowledged only after its own `OK`; rejection or timeout retries dirty
-content without blessing the candidate. `PixelRegionState::content_revision`
-qualifies that delayed acknowledgement. A producer that may mutate while a
-reply is in flight increments it for every new payload and overrides the
-two-argument acknowledgement hook, clearing dirty state only for the matching
-revision. Revision zero and the original one-argument hook preserve existing
-widgets' synchronous contract.
+Kitty must answer `OK` before an opaque PNG or zlib initial pin is drawable.
+App keeps the Baseline until that reply. An opaque replacement leaves the last
+accepted root visible and earns credit after its own `OK`. Rejection or
+timeout leaves the candidate dirty for retry. Initial indirect uploads also
+await `OK`.
+
+Override `pixel_region_acknowledged(Rect, revision)` to opt into this delayed
+credit. App consumes a matching earlier receipt once for a live region using
+its submitted producer-local rectangle and `PixelRegionState::content_revision`.
+This reconciliation needs no extra payload borrow and still occurs when the
+current ScrollView crop or its frame write is refused. Advance the revision for
+each new payload and clear dirty state only for the still-current generation.
+Zero is valid. The delayed hook defaults to a no-op. Producers that previously
+handled delayed credit in the two-argument `pixel_region_submitted` overload
+must also override the new hook. Keep both existing overloads for synchronous
+submission and direct calls.
 
 ### PixelSurface: a persistent software framebuffer (#195)
 

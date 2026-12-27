@@ -73,8 +73,8 @@ class FocusRing {
   auto focus_at(int x, int y) -> Widget*;
 
  private:
-  // Apply set_focused(true) to member idx and set_focused(false) to the rest.
-  auto set_index(int idx) -> void;
+  // A directional move enters a ScrollView at its traversal boundary.
+  auto set_index(int idx, int dir = 0) -> void;
   // Step +1/-1 through the ring, skipping !focusable(), wrapping.
   auto advance(int dir) -> void;
 

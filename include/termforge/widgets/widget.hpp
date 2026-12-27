@@ -60,7 +60,7 @@ struct PixelRegionState {
   // Generation of the content described by content_dirty. Persistent
   // producers that can mutate while an opaque terminal acknowledgement is in
   // flight increment this value with each new payload; App then cannot let an
-  // older OK clear newer dirty work. Zero preserves the pre-#167 contract.
+  // older OK clear newer dirty work. Zero is a valid generation.
   std::uint64_t content_revision{0};
 };
 
@@ -210,15 +210,23 @@ class Widget {
   // does not acknowledge the frame, so the producer can retry it unchanged.
   virtual auto pixel_region_submitted(Rect /*region*/) noexcept -> void {}
 
-  // Generation-qualified acknowledgement for asynchronous encoded payloads.
-  // The non-pure default preserves existing widgets by delegating to the
-  // original hook; a revision-aware producer may override this overload and
-  // clear dirty state only when the supplied generation is still current.
+  // Generation-qualified form for synchronous submission. The default
+  // delegates to the original hook.
   virtual auto pixel_region_submitted(Rect region,
                                       std::uint64_t /*revision*/) noexcept
       -> void {
     pixel_region_submitted(region);
   }
+
+  // Opt in to delayed terminal credit by overriding this no-op hook. App
+  // passes the saved producer-local rectangle and generation after a matching
+  // terminal OK for an earlier accepted write. Clear dirty state only for the
+  // still-current generation, including zero. Producers that previously used
+  // the two-argument submission hook for delayed credit must override this
+  // hook too. Both submission overloads keep their synchronous behavior.
+  virtual auto pixel_region_acknowledged(Rect /*region*/,
+                                         std::uint64_t /*revision*/) noexcept
+      -> void {}
 
   // Placement policy for one declared pixel region. Stretch preserves the
   // historical widget contract: generated content is rasterized for, or

@@ -4,7 +4,7 @@
 They calculate geometry only; your application owns the widgets, calls
 `set_geometry`, draws them, and routes focus/mouse events. These functions do
 not clip a child's drawing or pixel regions. Use them for ordinary cooperating
-widgets, not as a substitute for a future enforced `ScrollView` clip.
+widgets. Use [ScrollView](scroll-view.md) when the container must enforce a clip.
 
 ```cpp
 #include <array>

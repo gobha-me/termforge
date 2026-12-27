@@ -43,10 +43,12 @@
 #include <functional>
 #include <iosfwd>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -1160,12 +1162,12 @@ class App {
   auto tick_widgets_span(std::chrono::duration<double> dt,
                          std::span<Widget* const> widgets) -> void;
 
-  // Flush collected pixel-region images to the driver. Called by run()
-  // after renderer->present so images overlay cells.
+  // Queue the cell diff and collected images in their presentation order.
   auto flush_pixel_regions() -> void;
   // The unconditional collection pass render_pixel_regions guards.
   auto collect_pixel_regions(Widget& widget) -> void;
-  auto collect_widget_pixels(Widget& widget) -> void;
+  auto collect_widget_pixels(Widget& widget, std::optional<Rect> viewport)
+      -> void;
   auto finish_pixel_frame(bool output_accepted) -> void;
   auto save_backdrop(const Screen& screen) -> void;
   auto dim_screen(Screen& screen) -> void;
@@ -1348,23 +1350,88 @@ class App {
   // the Image or the EncodedImage descriptor plus its nested byte span, and
   // guarantees it until its next matching draw call. Both ends of that window
   // are inside one frame_step -- collect runs in on_render, the issue runs in
-  // flush_pixel_regions after present() -- and clearing this vector at the top
-  // of the next frame happens before any widget code runs. Owning it instead
+  // flush_pixel_regions after present() -- and the vector is cleared after
+  // the frame's write, before acknowledgments or the observer. Owning it instead
   // would copy the whole buffer out of a widget's cache every frame, which is
   // the entire point of the change.
+  struct BackdropCell {
+    Cell cell;
+    std::string text;
+  };
   struct PixelRegion {
     using Payload = std::variant<const Image*, const EncodedImage*>;
 
     Widget* owner{nullptr};
     std::size_t ordinal{0};
-    Rect rect;
+    Rect producer_rect;
+    Rect destination;
     Payload payload{static_cast<const Image*>(nullptr)};
     ImagePlacementOptions placement{};
     PixelRegionMode mode{PixelRegionMode::Immediate};
     bool content_dirty{true};
     std::uint64_t content_revision{0};
+    bool viewport{false};
+    Rect blanked{};
+    Rect coverage{};
+    std::vector<BackdropCell> authored_cells{};
+    Rect prior_ansi_raster{};
+    std::vector<Rect> ansi_prepaint_runs{};
+    std::uint64_t ansi_writer{0};
+    bool ansi_emitted{false};
+
+    auto authored_cell_at(int x, int y) const -> const BackdropCell& {
+      const auto index = static_cast<std::size_t>(y - blanked.y) * blanked.w +
+                         static_cast<std::size_t>(x - blanked.x);
+      return authored_cells[index];
+    }
   };
   std::vector<PixelRegion> m_pixel_regions;
+
+  // Differences from the renderer's pre-image shadow. A raster writer is an
+  // owned generation ID. Restored text owns resolved graphemes and rendition.
+  using AnsiCell = std::pair<int, int>; // (row, col)
+  struct AnsiTextCell {
+    Rgb fg;
+    Rgb bg;
+    Attr attrs;
+    std::string text;
+    int companion; // signed column offset to the other half of a wide glyph
+    auto operator==(const AnsiTextCell&) const -> bool = default;
+  };
+  struct AnsiDisplayCell {
+    std::uint64_t writer{0};
+    std::optional<AnsiTextCell> text{};
+    bool ordinary_primary{false};
+  };
+  struct AnsiCellProjection {
+    AnsiDisplayCell actual;
+    std::optional<AnsiTextCell> authored;
+    std::optional<std::size_t> saved_region;
+    bool covered{false};
+  };
+  using AnsiCellProjections = std::map<AnsiCell, AnsiCellProjection>;
+  std::map<AnsiCell, AnsiDisplayCell> m_ansi_cells;
+  std::map<AnsiCell, AnsiDisplayCell> m_pending_ansi_cells;
+  Extent m_presented_grid{};
+  std::uint64_t m_next_ansi_writer{0};
+
+  static auto ansi_text_cell(const Cell& cell, std::string_view text)
+      -> AnsiTextCell;
+  auto prepare_ansi_display(Rect physical, bool same_grid) const
+      -> AnsiCellProjections;
+  static auto damage_ansi_span(AnsiCellProjections& cells, int x, int y,
+                               int width) -> void;
+  static auto project_ansi_text(AnsiCellProjections& cells, int x, int y,
+                                const AnsiTextCell& text) -> void;
+  static auto project_ansi_raster(AnsiCellProjections& cells, Rect coverage,
+                                  std::uint64_t writer,
+                                  bool ordinary_primary = false) -> void;
+  auto reconcile_ansi_rasters(AnsiCellProjections& cells, Rect physical) -> void;
+  auto reconcile_ansi_text(AnsiCellProjections& cells, Rect physical) -> void;
+  auto restore_ansi_screen(const AnsiCellProjections& cells) -> void;
+  auto repaint_ansi_runs(const PixelRegion& region, std::span<const Rect> runs,
+                        Extent extent, bool encoded, std::size_t& completed)
+      -> std::expected<void, ErrorEvent>;
 
   // App-owned submission state for Persistent widget regions (#197). The key
   // is (owner, ordinal), never Rect: movement is placement state and must not
@@ -1387,7 +1454,8 @@ class App {
     Extent extent{};
     bool encoded{false};
     ImageFormat format{ImageFormat::Rgba32};
-    Rect rect{};
+    Rect producer_rect{};
+    Rect destination{};
     ImagePlacementOptions placement{};
     bool content_ready{false};
     bool visible{false};
@@ -1403,13 +1471,20 @@ class App {
     Extent pending_extent{};
     bool pending_encoded{false};
     ImageFormat pending_format{ImageFormat::Rgba32};
-    Rect pending_rect{};
+    Rect pending_producer_rect{};
+    Rect pending_destination{};
     ImagePlacementOptions pending_placement{};
     bool pending_content{false};
     bool pending_terminal{false};
     std::uint64_t pending_expected_revision{0};
     std::uint64_t pending_content_revision{0};
     bool pending_visible{false};
+    bool pending_ansi_retirement{false};
+    std::uint64_t ansi_writer{0};
+    std::uint64_t pending_ansi_writer{0};
+    std::uint64_t ansi_content_revision{0};
+    std::set<AnsiCell> ansi_recovery_cells;
+    std::optional<std::set<AnsiCell>> pending_ansi_recovery_cells;
     bool touched_wire{false};
     std::optional<PixelImageFrameState> frame_start{};
   };
@@ -1424,14 +1499,17 @@ class App {
   };
   std::vector<RetiringPixelImage> m_retiring_pixels;
 
-  // Unsupported widget placement options fall back to the authored cell
-  // Baseline before draw_pixels() is borrowed or those cells are blanked.
-  // Keep one transition latch per declared region so a continuous renderer
-  // reports the lesser route once rather than producing an ErrorEvent storm.
+  // Keep one diagnostic transition latch per declared region. A repeated
+  // refusal can still need a retry without reporting another ErrorEvent.
   struct PixelFallbackSignature {
     enum class Reason {
       PlacementUnsupported,
       PlacementInvalid,
+      CropRefused,
+      EmptyImage,
+      ExactGeometryUnavailable,
+      WideGlyphBoundary,
+      SubmissionRefused,
       FormatUnsupported,
       PayloadInvalid,
     };
@@ -1441,6 +1519,10 @@ class App {
     ImageFormat format{ImageFormat::Rgba32};
     Extent extent{};
     std::size_t payload_bytes{0};
+    // ANSI replay and submission diagnostics can identify different causes.
+    std::string diagnostic_source{};
+    std::string diagnostic_message{};
+    Severity diagnostic_severity{Severity::Warning};
 
     auto operator==(const PixelFallbackSignature&) const -> bool = default;
   };
@@ -1451,6 +1533,15 @@ class App {
     PixelFallbackSignature signature{};
     bool seen{false};
   };
+  auto report_pixel_fallback(Widget* owner, std::size_t ordinal,
+                             PixelFallbackSignature signature,
+                             ErrorEvent error) -> void;
+  struct SavedPixelCell {
+    const Cell& cell;
+    std::string_view text;
+  };
+  auto saved_pixel_cell(int x, int y) const -> std::optional<SavedPixelCell>;
+  auto repair_refused_pixel_regions() -> void;
   std::vector<PixelPlacementFallback> m_pixel_placement_fallbacks;
   bool m_pixel_force_repaint{false};
 
@@ -1462,10 +1553,6 @@ class App {
   std::vector<OverlayEntry> m_overlays;
   // The app's cells and text, saved before the first overlay and restored
   // after present().
-  struct BackdropCell {
-    Cell cell;
-    std::string text;
-  };
   std::vector<BackdropCell> m_backdrop_backup;
   bool m_running{false};
   // Unlike m_running, this answers whether run_loop/test_run_frames is on the

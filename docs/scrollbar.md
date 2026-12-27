@@ -48,5 +48,5 @@ so focus does not depend on color. `BorderStyle::Ascii` gives `|/#` or `-/#`
 on a colorless terminal. The shared painter clips only the loop's work to the
 physical Screen; its thumb position remains in the supplied logical track.
 Existing List/Table/TextBox/TabBar scrollbars are unchanged and do not
-automatically become this Widget. A future ScrollView owns any actual child
-clipping and coordinate translation.
+automatically become this Widget. [ScrollView](scroll-view.md) composes a bar with
+child clipping and coordinate translation.

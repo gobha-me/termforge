@@ -8,6 +8,7 @@
 // (animation tick) and is the layer that guarantees sanitization happened
 // (via Screen::write_text) before anything reaches a driver.
 
+#include <functional>
 #include <vector>
 
 #include "termforge/core/screen.hpp"
@@ -47,6 +48,13 @@ class Renderer {
   }
 
  private:
+  friend class App;
+  using CellWrite =
+      std::function<void(int, int, const Cell&, std::string_view)>;
+  auto present_observed(const Screen& screen, const CellWrite& observe) -> void;
+  auto emit_cell(int x, int y, std::string_view text, Rgb fg, Rgb bg,
+                 Attr attrs) -> void;
+
   TerminalDriver& m_driver;
   std::vector<Cell> m_prev; // previously presented grid
   int m_prev_cols{-1};

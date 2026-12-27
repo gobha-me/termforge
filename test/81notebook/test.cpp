@@ -90,6 +90,11 @@ struct OpaquePage final : Widget {
     ++submissions;
     content_dirty = false;
   }
+
+  auto pixel_region_acknowledged(Rect region, std::uint64_t revision) noexcept
+      -> void override {
+    if (revision == 1) pixel_region_submitted(region, revision);
+  }
 };
 
 struct Sink final : ByteSink {
