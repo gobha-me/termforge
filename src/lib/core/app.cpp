@@ -2717,6 +2717,8 @@ auto App::collect_widget_pixels(Widget& widget, std::optional<Rect> viewport)
       if (status.update_pending) return;
 
       retained.awaiting_terminal = false;
+      const auto preferred_extent = std::exchange(
+          retained.acknowledgement_preferred_extent, std::nullopt);
       if (!status.content_ready ||
           status.content_revision < retained.expected_revision) {
         // A rejected edit leaves the previous accepted root available.
@@ -2725,6 +2727,7 @@ auto App::collect_widget_pixels(Widget& widget, std::optional<Rect> viewport)
       }
       retained.content_ready = true;
       retained.recreate = false;
+      if (preferred_extent) retained.preferred_extent = *preferred_extent;
       if (state.content_revision == retained.acknowledgement_content_revision) {
         widget.pixel_region_acknowledged(
             retained.acknowledgement_rect,
@@ -2909,7 +2912,8 @@ auto App::collect_widget_pixels(Widget& widget, std::optional<Rect> viewport)
       const bool producer_extent_changed =
           retained->content_ready && !retained->encoded &&
           (retained->producer_rect.w != region.w ||
-           retained->producer_rect.h != region.h);
+           retained->producer_rect.h != region.h ||
+           retained->preferred_extent != px);
       needs_image = !retained->content_ready || state.content_dirty ||
                     retained->recreate || producer_extent_changed ||
                     (track_ansi &&
@@ -3083,6 +3087,7 @@ auto App::collect_widget_pixels(Widget& widget, std::optional<Rect> viewport)
            .destination = destination,
            .payload = payload_encoded ? PixelRegion::Payload{encoded}
                                       : PixelRegion::Payload{image},
+           .preferred_extent = px,
            .placement = placement,
            .mode = state.mode,
            .content_dirty = state.content_dirty && supplied,
@@ -3549,14 +3554,19 @@ auto App::flush_pixel_regions() -> void {
           const auto* image =
               pr.owner->draw_pixels(pr.producer_rect, preferred);
           if (image != nullptr &&
-              Extent{image->width(), image->height()} == state.extent)
+              Extent{image->width(), image->height()} == state.extent) {
             pr.payload = image;
+            pr.preferred_extent = preferred;
+          }
         }
       }
     }
 
     const auto* raw = std::get_if<const Image*>(&pr.payload);
     const auto* encoded = std::get_if<const EncodedImage*>(&pr.payload);
+    const auto preferred_extent = raw != nullptr && *raw != nullptr
+                                      ? std::optional{pr.preferred_extent}
+                                      : std::nullopt;
     const bool has_payload = (raw != nullptr && *raw != nullptr) ||
                              (encoded != nullptr && *encoded != nullptr);
     const bool next_encoded = has_payload ? encoded != nullptr : state.encoded;
@@ -3625,6 +3635,7 @@ auto App::flush_pixel_regions() -> void {
       // A validated producer declaration can change with the wire placement
       // still current. Commit it at the write boundary even when no draw was
       // needed, without acknowledging content that did not change.
+      state.pending_preferred_extent = preferred_extent;
       state.pending_visible = true;
       state.pending_producer_rect = pr.producer_rect;
       state.pending_destination = pr.destination;
@@ -3730,6 +3741,7 @@ auto App::flush_pixel_regions() -> void {
     if (!status.content_ready) {
       state.pending_content = submit_content;
       state.pending_extent = next_extent;
+      state.pending_preferred_extent = preferred_extent;
       state.pending_encoded = next_encoded;
       state.pending_format = next_format;
       state.pending_terminal = pending_terminal || status.update_pending;
@@ -3761,6 +3773,7 @@ auto App::flush_pixel_regions() -> void {
       continue;
     }
     pr.coverage = pr.blanked.intersect(pr.destination);
+    state.pending_preferred_extent = preferred_extent;
     state.pending_visible = true;
     state.pending_producer_rect = pr.producer_rect;
     state.pending_destination = pr.destination;
@@ -4211,6 +4224,8 @@ auto App::finish_pixel_frame(bool output_accepted) -> void {
     const auto ansi_writer = std::exchange(state.pending_ansi_writer, 0);
     auto recovery =
         std::exchange(state.pending_ansi_recovery_cells, std::nullopt);
+    const auto preferred_extent =
+        std::exchange(state.pending_preferred_extent, std::nullopt);
     if (!output_accepted) {
       if (state.frame_start) {
         // The driver restored its committed roots. Restore App's ownership
@@ -4264,6 +4279,8 @@ auto App::finish_pixel_frame(bool output_accepted) -> void {
       state.visible = false;
       state.ansi_recovery_cells.clear();
     }
+    if (preferred_extent && !state.pending_terminal)
+      state.preferred_extent = *preferred_extent;
     if (state.pending_content) {
       if (ansi_writer != 0)
         state.ansi_content_revision = state.pending_content_revision;
@@ -4276,6 +4293,7 @@ auto App::finish_pixel_frame(bool output_accepted) -> void {
         state.expected_revision = state.pending_expected_revision;
         state.acknowledgement_rect = state.pending_producer_rect;
         state.acknowledgement_content_revision = state.pending_content_revision;
+        state.acknowledgement_preferred_extent = preferred_extent;
       } else {
         state.content_ready = true;
         // The key may be stale only after an unseen region was erased, and

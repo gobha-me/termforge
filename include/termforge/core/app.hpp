@@ -1366,6 +1366,7 @@ class App {
     Rect producer_rect;
     Rect destination;
     Payload payload{static_cast<const Image*>(nullptr)};
+    Extent preferred_extent{};
     ImagePlacementOptions placement{};
     PixelRegionMode mode{PixelRegionMode::Immediate};
     bool content_dirty{true};
@@ -1454,6 +1455,7 @@ class App {
     std::size_t ordinal{0};
     PinnedImage pin{};
     Extent extent{};
+    Extent preferred_extent{}; // Request that produced the accepted raw raster.
     bool encoded{false};
     ImageFormat format{ImageFormat::Rgba32};
     Rect producer_rect{};
@@ -1467,10 +1469,12 @@ class App {
     std::uint64_t expected_revision{0};
     Rect acknowledgement_rect{};
     std::uint64_t acknowledgement_content_revision{0};
+    std::optional<Extent> acknowledgement_preferred_extent{};
 
     // Changes queued into the current driver frame become accepted state only
     // after emit_frame's sink succeeds.
     Extent pending_extent{};
+    std::optional<Extent> pending_preferred_extent{};
     bool pending_encoded{false};
     ImageFormat pending_format{ImageFormat::Rgba32};
     Rect pending_producer_rect{};

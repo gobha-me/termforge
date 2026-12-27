@@ -510,6 +510,62 @@ TEST_CASE("ScrollView reuses a clean opaque Kitty root across a pushed resize",
 }
 
 TEST_CASE(
+    "ScrollView retries a raster preference without repinning a fixed image",
+    "[scrollview][pixels][scrollview-resident-resize]") {
+  ScrollPixelApp app;
+  constexpr Rect producer{0, 0, 3, 1};
+  app.plate.art = tfsupport::solid(6, 2, Pixel{110, 70, 40, 255});
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
+  app.outer.set_geometry({10, 1, 3, 1});
+  REQUIRE(app.set_size({12, 8, 96, 128}));
+  app.paint = [&](Screen& screen, int frame) {
+    CAPTURE(frame);
+    REQUIRE(screen.cols() == 12);
+    REQUIRE(screen.rows() == 8);
+    app.sink.refuse = frame == 1;
+    app.outer.draw(screen);
+    app.collect(app.outer);
+    CHECK(app.plate.borrows.size() ==
+          static_cast<std::size_t>(std::min(frame + 1, 3)));
+    screen.write_text(0, 0, std::to_string(frame), Rgb{}, Rgb{});
+    if (frame == 0) REQUIRE(app.set_size({12, 8, 120, 160}));
+    // A different terminal measurement can round to the same cell pixels.
+    if (frame == 2) REQUIRE(app.set_size({12, 8, 121, 161}));
+  };
+  auto selected = std::make_unique<KittyDriver>();
+  selected->set_placement_mode(KittyDriver::PlacementMode::Classic);
+  app.run(5, std::move(selected));
+
+  CHECK(app.plate.borrows ==
+        std::vector<std::pair<Rect, Extent>>{
+            {producer, {24, 16}}, {producer, {30, 20}}, {producer, {30, 20}}});
+  CHECK(app.plate.submissions ==
+        std::vector<std::pair<Rect, std::uint64_t>>{{producer, 7}});
+  REQUIRE(app.sink.accepted ==
+          std::vector<bool>{true, false, true, true, true, true});
+  const auto& initial = app.sink.writes.front();
+  REQUIRE(tfsupport::total_data_transmits(initial) == 1);
+  const auto places = tfsupport::placements(initial);
+  REQUIRE(places.size() == 1);
+  check_crop(places.front(), {0, 0, 4, 2});
+  const auto id = key_value(places.front(), "i");
+  const auto root_id = static_cast<std::uint32_t>(std::stoul(id));
+  for (std::size_t frame = 1; frame < 5; ++frame) {
+    CAPTURE(frame);
+    const auto& wire = app.sink.writes[frame];
+    CHECK(tfsupport::total_data_transmits(wire) == 0);
+    CHECK(tfsupport::data_deletes_of(wire, root_id) == 0);
+    for (const auto& placement : tfsupport::placements(wire)) {
+      CHECK(key_value(placement, "i") == id);
+      check_crop(placement, {0, 0, 4, 2});
+    }
+  }
+  REQUIRE(app.errors.size() == 1);
+  CHECK(app.errors.front().source == "sink");
+}
+
+TEST_CASE(
     "ScrollView clips Exact with measured cell geometry and an atlas offset",
     "[scrollview][pixels]") {
   ScrollPixelApp app;
