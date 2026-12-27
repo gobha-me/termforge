@@ -50,5 +50,6 @@ See [pixel regions](pixel-regions.md) for the wider rendering model.
 
 [Copy the standalone example](../examples/scroll_view.cpp). Build
 `termforge_example_scroll_view` with the other examples. Wheel over a label or
-an empty row or drag the bar to scroll. Narrow the terminal to see the child
-text clipped to the actual viewport.
+an empty row to scroll. Click the scrollbar track above or below the thumb
+to move one viewport at a time. Narrow the terminal to see the child text
+clipped to the actual viewport.
