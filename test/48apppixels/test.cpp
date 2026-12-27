@@ -458,6 +458,11 @@ class EncodedPlateWidget final : public Widget {
     if (revision == state.content_revision) state.content_dirty = false;
   }
 
+  auto pixel_region_acknowledged(Rect region, std::uint64_t revision) noexcept
+      -> void override {
+    pixel_region_submitted(region, revision);
+  }
+
  private:
   std::vector<std::byte> m_bytes;
   EncodedImage m_encoded{};

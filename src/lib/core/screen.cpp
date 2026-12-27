@@ -31,6 +31,12 @@ auto next_spill_token() -> std::uint64_t {
   throw std::overflow_error{"termforge: cell spill token space exhausted"};
 }
 
+auto is_wide_lead(std::string_view text) noexcept -> bool {
+  char32_t base = 0;
+  std::size_t len = 0;
+  return detail::utf8_decode(text, base, len) && detail::char_width(base) == 2;
+}
+
 } // namespace
 
 Screen::Screen(int cols, int rows)
@@ -60,11 +66,22 @@ auto Screen::resize(int cols, int rows) -> void {
       // Use the base code point just as write_text does. Cell edits can
       // leave a stale continuation or replace the continuation of a wide lead.
       Cell& edge = next[next_row + static_cast<std::size_t>(cols - 1)];
-      char32_t base = 0;
-      std::size_t len = 0;
-      if (detail::utf8_decode(cell_text(edge), base, len) &&
-          detail::char_width(base) == 2)
-        set_text(edge, " ");
+      if (is_wide_lead(cell_text(edge))) set_text(edge, " ");
+    }
+  }
+  if (auto& paint = m_scroll_view_paint.frame;
+      paint && (cols < m_cols || rows < m_rows)) {
+    // A later grow creates new cells. Only snapshots from subsequent
+    // collections can supply their fallback.
+    for (auto& [position, cutoff] : paint->first_region_by_cell) {
+      const auto [x, y] = position;
+      if (x >= copy_cols || y >= copy_rows) {
+        cutoff = paint->next_region;
+      } else if (can_clip_wide && x == cols - 1) {
+        // The speculative clear may hide a wide lead at the new edge.
+        // Apply the same padding when an older snapshot supplies that cell.
+        cutoff.pad_wide_before = paint->next_region;
+      }
     }
   }
   m_cols = cols;
@@ -164,7 +181,58 @@ auto Screen::restore_cell(int x, int y, const Cell& source,
 }
 
 auto Screen::clear_cell(int x, int y) -> void {
+  // App saves this cell before its speculative image clear. Remember only
+  // cells that can supply a fallback, preserving any earlier paint cutoff.
+  auto& paint = m_scroll_view_paint.frame;
+  if (paint && std::as_const(*this).at(x, y) != Cell{})
+    paint->first_region_by_cell.try_emplace({x, y}, 0);
   restore_cell(x, y, Cell{}, {});
+}
+
+auto Screen::ScrollViewPaint::CellCutoff::saved_text(
+    std::size_t region, std::string_view text) const noexcept
+    -> std::string_view {
+  if (region < pad_wide_before && is_wide_lead(text)) return " ";
+  return text;
+}
+
+auto Screen::scroll_view_cell_cutoff(int x, int y) const noexcept
+    -> ScrollViewPaint::CellCutoff {
+  if (const auto& paint = m_scroll_view_paint.frame; paint) {
+    const auto it = paint->first_region_by_cell.find({x, y});
+    if (it != paint->first_region_by_cell.end()) return it->second;
+  }
+  return {};
+}
+
+auto Screen::invalidate_scroll_view_fallbacks(Rect clip) noexcept -> void {
+  auto& paint = m_scroll_view_paint.frame;
+  if (!paint || clip.empty()) return;
+
+  // Explicit paint supersedes saved cells within the painted area.
+  // Walk the existing cutoffs so repainting never allocates or tracks more
+  // cells.
+  auto& cutoffs = paint->first_region_by_cell;
+  if (clip.w == 1 && clip.h == 1) {
+    if (auto it = cutoffs.find({clip.x, clip.y}); it != cutoffs.end())
+      it->second = paint->next_region;
+    return;
+  }
+
+  const int right = clip.x + clip.w;
+  const int bottom = clip.y + clip.h;
+  auto it = cutoffs.lower_bound({clip.x, clip.y});
+  while (it != cutoffs.end() && it->first.first < right) {
+    const auto [x, y] = it->first;
+    if (y < clip.y) {
+      it = cutoffs.lower_bound({x, clip.y});
+    } else if (y >= bottom) {
+      it = cutoffs.lower_bound({x + 1, clip.y});
+    } else {
+      it->second = paint->next_region;
+      ++it;
+    }
+  }
 }
 
 auto Screen::maybe_reclaim_spills_after_mutation() -> void {
@@ -218,6 +286,7 @@ auto Screen::clear(Rgb fg, Rgb bg, Attr attrs) -> void {
   fill.bg = bg;
   fill.attrs = attrs;
   std::fill(m_cells.begin(), m_cells.end(), fill);
+  invalidate_scroll_view_fallbacks({0, 0, m_cols, m_rows});
 }
 
 auto Screen::fill_rect(int x, int y, int w, int h, Rgb fg, Rgb bg, Attr attrs)
@@ -243,6 +312,7 @@ auto Screen::fill_rect(int x, int y, int w, int h, Rgb fg, Rgb bg, Attr attrs)
         std::span<Cell>{m_cells}.subspan(first, static_cast<std::size_t>(r.w));
     std::fill(row.begin(), row.end(), fill);
   }
+  invalidate_scroll_view_fallbacks(r);
 }
 
 auto Screen::write_text_impl(int x, int y, std::string_view text, Rgb fg,
@@ -344,6 +414,7 @@ auto Screen::write_text_impl(int x, int y, std::string_view text, Rgb fg,
       cell.fg = fg;
       cell.bg = bg;
       cell.attrs = attrs;
+      invalidate_scroll_view_fallbacks({0, y, 1, 1});
       ++written;
       cx += w; // -> 1
       i = cluster_end;
@@ -356,6 +427,7 @@ auto Screen::write_text_impl(int x, int y, std::string_view text, Rgb fg,
       cell.fg = fg;
       cell.bg = bg;
       cell.attrs = attrs;
+      invalidate_scroll_view_fallbacks({cx, y, 1, 1});
       ++cx;
       ++written;
       break;
@@ -384,6 +456,7 @@ auto Screen::write_text_impl(int x, int y, std::string_view text, Rgb fg,
         cont.attrs = attrs;
         ++written;
       }
+      invalidate_scroll_view_fallbacks({cx, y, w, 1});
     }
     cx += w;
     i = cluster_end;

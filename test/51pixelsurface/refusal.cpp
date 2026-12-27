@@ -15,9 +15,13 @@
 #include <vector>
 
 #include "support/apc.hpp"
+#include "support/terminal_grid.hpp"
 #include "termforge/core/app.hpp"
+#include "termforge/core/byte_sink.hpp"
+#include "termforge/core/screen.hpp"
 #include "termforge/drivers/ansi_rgb_driver.hpp"
 #include "termforge/drivers/kitty_driver.hpp"
+#include "termforge/widgets/widget.hpp"
 
 using namespace termforge;
 namespace {
@@ -73,6 +77,11 @@ class Producer final : public Widget {
       -> void override {
     ++submissions;
     if (accepted_revision == revision) dirty = false;
+  }
+
+  auto pixel_region_acknowledged(Rect region, std::uint64_t revision) noexcept
+      -> void override {
+    pixel_region_submitted(region, revision);
   }
 };
 
@@ -535,4 +544,562 @@ TEST_CASE("legacy resident drivers retain conservative refused-write recovery",
   CHECK(app.clean.raw_calls == 2);
   CHECK_FALSE(app.changed->dirty);
   CHECK_FALSE(app.clean.dirty);
+}
+
+namespace {
+
+constexpr std::size_t ordinary_frames = 6;
+constexpr std::size_t ordinary_refusal = 3;
+constexpr int ordinary_cols = 8;
+constexpr int ordinary_rows = 3;
+
+using HalfColors = std::array<Pixel, 2>;
+constexpr HalfColors a_initial{Pixel{180, 20, 30, 255},
+                               Pixel{100, 30, 40, 255}};
+constexpr HalfColors a_update{Pixel{40, 170, 50, 255}, Pixel{50, 100, 60, 255}};
+constexpr HalfColors a_retry{Pixel{190, 130, 60, 255}, Pixel{110, 80, 40, 255}};
+constexpr HalfColors b_initial{Pixel{50, 60, 190, 255},
+                               Pixel{60, 70, 110, 255}};
+
+struct OrdinaryCalls {
+  int regions{};
+  int children{};
+  int state{};
+  int placement{};
+  int encoded{};
+  int raw{};
+  int declined{};
+  int acknowledgements{};
+  Rect borrow_rect{};
+  Extent preferred{};
+  std::uint64_t borrowed_revision{};
+  Rect ack_rect{};
+  std::uint64_t ack_revision{};
+};
+
+class OrdinaryRaster final : public Widget {
+ public:
+  OrdinaryRaster(Rect region, std::string_view baseline,
+                 const HalfColors& colors)
+      : m_baseline{baseline}, m_image{1, 2, {colors[0], colors[1]}} {
+    set_geometry(region);
+  }
+
+  auto begin_frame(std::size_t frame, bool decline = false) -> void {
+    m_frame = frame;
+    m_decline = decline;
+  }
+
+  auto update(const HalfColors& colors) -> void {
+    m_image = Image{1, 2, {colors[0], colors[1]}};
+    m_content_dirty = true;
+    ++m_revision;
+  }
+
+  [[nodiscard]] auto calls(std::size_t frame) const -> const OrdinaryCalls& {
+    return m_calls.at(frame);
+  }
+
+  [[nodiscard]] auto content_dirty() const -> bool { return m_content_dirty; }
+
+  auto draw(Screen& screen) -> void override {
+    screen.write_text(rect().x, rect().y, m_baseline, Rgb{240, 240, 240},
+                      Rgb{});
+  }
+
+  auto pixel_regions() -> std::vector<Rect> override {
+    ++m_calls[m_frame].regions;
+    return {rect()};
+  }
+
+  auto pixel_children() -> std::vector<Widget*> override {
+    ++m_calls[m_frame].children;
+    return {};
+  }
+
+  auto pixel_region_state(Rect) const noexcept -> PixelRegionState override {
+    ++m_calls[m_frame].state;
+    return {PixelRegionMode::Persistent, m_content_dirty, m_revision};
+  }
+
+  auto pixel_placement(Rect) const noexcept -> ImagePlacementOptions override {
+    ++m_calls[m_frame].placement;
+    return {};
+  }
+
+  auto draw_encoded_pixels(Rect) -> const EncodedImage* override {
+    ++m_calls[m_frame].encoded;
+    return nullptr;
+  }
+
+  auto draw_pixels(Rect region, Extent preferred) -> const Image* override {
+    auto& calls = m_calls[m_frame];
+    ++calls.raw;
+    calls.borrow_rect = region;
+    calls.preferred = preferred;
+    calls.borrowed_revision = m_revision;
+    if (!m_decline) return &m_image;
+    ++calls.declined;
+    return nullptr;
+  }
+
+  auto pixel_region_submitted(Rect region, std::uint64_t revision) noexcept
+      -> void override {
+    auto& calls = m_calls[m_frame];
+    ++calls.acknowledgements;
+    calls.ack_rect = region;
+    calls.ack_revision = revision;
+    if (region == rect() && revision == m_revision) m_content_dirty = false;
+  }
+
+  auto pixel_region_acknowledged(Rect region, std::uint64_t revision) noexcept
+      -> void override {
+    pixel_region_submitted(region, revision);
+  }
+
+ private:
+  std::string_view m_baseline;
+  Image m_image;
+  mutable std::array<OrdinaryCalls, ordinary_frames> m_calls{};
+  std::size_t m_frame{};
+  std::uint64_t m_revision{1};
+  bool m_content_dirty{true};
+  bool m_decline{};
+};
+
+class OrdinaryOverlapApp final : public App {
+ public:
+  OrdinaryOverlapApp(bool overlap, bool reverse_order, bool decline_clean)
+      : b{{overlap ? 2 : 4, 1, 1, 1}, "B", b_initial},
+        m_reverse_order{reverse_order}, m_decline_clean{decline_clean} {
+    sink.refused = {static_cast<int>(ordinary_refusal)};
+  }
+
+  OrdinaryRaster a{{2, 1, 1, 1}, "A", a_initial};
+  OrdinaryRaster b;
+  RecoverySink sink;
+  std::vector<ErrorEvent> errors;
+  std::vector<FrameObservation> observations;
+  std::vector<std::array<bool, 2>> dirty_after;
+
+  auto run() -> void {
+    set_frame_observer([this](const FrameObservation& observation) {
+      observations.push_back(observation);
+      dirty_after.push_back({a.content_dirty(), b.content_dirty()});
+    });
+    test_run_frames(static_cast<int>(ordinary_frames), ordinary_cols,
+                    ordinary_rows, nullptr, std::make_unique<AnsiRgbDriver>());
+  }
+
+ protected:
+  auto on_render(Screen& screen) -> void override {
+    driver().set_output(&sink);
+    a.begin_frame(m_frame);
+    b.begin_frame(m_frame, m_decline_clean && (m_frame == 1 || m_frame == 2));
+
+    if (m_frame == 1) a.update(a_update);
+    if (m_frame == ordinary_refusal) a.update(a_retry);
+    // The retry uses the same payload, revision, geometry and collection order.
+    screen.clear();
+    a.draw(screen);
+    b.draw(screen);
+    screen.write_text(6, 1, "Q", Rgb{200, 200, 200}, Rgb{});
+    if (m_reverse_order) {
+      render_pixel_regions(b);
+      render_pixel_regions(a);
+    } else {
+      render_pixel_regions(a);
+      render_pixel_regions(b);
+    }
+    ++m_frame;
+  }
+
+  auto on_event(const Event& event) -> void override {
+    if (const auto* error = std::get_if<ErrorEvent>(&event))
+      errors.push_back(*error);
+  }
+
+  auto now_steady() const -> std::chrono::steady_clock::time_point override {
+    return m_now;
+  }
+
+  auto wait_readable(int ms) -> bool override {
+    m_now += std::chrono::milliseconds(ms);
+    return false;
+  }
+
+  auto read_available(char*, int) -> int override { return 0; }
+
+ private:
+  bool m_reverse_order;
+  bool m_decline_clean;
+  std::size_t m_frame{};
+  std::chrono::steady_clock::time_point m_now{};
+};
+
+constexpr std::string_view ordinary_half_block{"\xE2\x96\x80"};
+
+auto check_color_pair(const tfsupport::TerminalGrid& grid, Rect region,
+                      const HalfColors& colors, std::string_view display)
+    -> void {
+  CAPTURE(display, region.x, region.y);
+  const auto rgb = [](Pixel p) {
+    return (static_cast<int>(p.r) << 16) | (static_cast<int>(p.g) << 8) | p.b;
+  };
+  const auto& cell = grid.at(region.x, region.y);
+  CHECK(cell.text == ordinary_half_block);
+  CHECK(cell.display_fg() == rgb(colors[0]));
+  CHECK(cell.display_bg() == rgb(colors[1]));
+}
+
+auto check_ordinary_calls(const OrdinaryCalls& calls, Rect region, int borrows,
+                          std::uint64_t revision, std::uint64_t ack) -> void {
+  CHECK(calls.regions == 1);
+  CHECK(calls.children == 1);
+  CHECK(calls.state == 1);
+  CHECK(calls.placement == 1);
+  CHECK(calls.encoded == borrows);
+  CHECK(calls.raw == borrows);
+  CHECK(calls.declined == 0);
+  if (calls.raw != 0) {
+    CHECK(calls.borrow_rect == region);
+    CHECK(calls.preferred == Extent{1, 2});
+    CHECK(calls.borrowed_revision == revision);
+  }
+  CHECK(calls.acknowledgements == (ack != 0 ? 1 : 0));
+  if (calls.acknowledgements != 0) {
+    CHECK(calls.ack_rect == region);
+    CHECK(calls.ack_revision == ack);
+  }
+}
+
+auto check_ordinary_overlap(bool overlap, bool reverse_order,
+                            bool decline_clean) -> void {
+  OrdinaryOverlapApp app{overlap, reverse_order, decline_clean};
+  app.run();
+  REQUIRE(app.sink.frames.size() == ordinary_frames);
+  REQUIRE(app.sink.accepted.size() == ordinary_frames);
+  REQUIRE(app.observations.size() == ordinary_frames);
+  REQUIRE(app.dirty_after.size() == ordinary_frames);
+
+  // Ordinary ANSI observations derived from main 773f1cb2. A changes twice.
+  // The second change is refused once by the sink and then retried unchanged.
+  constexpr std::array a_borrows{1, 1, 0, 1, 1, 0};
+  constexpr std::array b_borrows{1, 0, 0, 0, 1, 0};
+  constexpr std::array a_revisions{1u, 2u, 2u, 3u, 3u, 3u};
+  constexpr std::array<std::uint64_t, ordinary_frames> a_acks{1, 2, 0, 0, 3, 0};
+  constexpr std::array<std::uint64_t, ordinary_frames> b_acks{1, 0, 0, 0, 0, 0};
+  constexpr std::array raster_cells{2, 1, 0, 1, 2, 0};
+  constexpr std::array a_colors{a_initial, a_update, a_update,
+                                a_retry,   a_retry,  a_retry};
+
+  tfsupport::TerminalGrid accepted{ordinary_cols, ordinary_rows};
+  for (std::size_t frame = 0; frame < ordinary_frames; ++frame) {
+    CAPTURE(frame);
+    const auto& wire = app.sink.frames[frame];
+    const bool refused = frame == ordinary_refusal;
+    CHECK(app.sink.accepted[frame] == !refused);
+    CHECK(app.observations[frame].output_accepted == !refused);
+    CHECK(app.observations[frame].bytes.total() == wire.size());
+    CHECK(tfsupport::count_of(wire, ordinary_half_block) ==
+          raster_cells[frame]);
+    if (frame == 2 || frame == 5) CHECK(wire.empty());
+
+    // Decode the attempt against the previously accepted terminal state,
+    // including its cursor and rendition. Commit the decoded copy on success.
+    auto attempted = accepted;
+    attempted.feed(wire);
+    if (app.sink.accepted[frame]) accepted = attempted;
+    const bool b_wins =
+        overlap && !reverse_order && (frame == 0 || frame > ordinary_refusal);
+    const auto& attempted_at_a = b_wins ? b_initial : a_colors[frame];
+    check_color_pair(attempted, app.a.rect(), attempted_at_a, "attempted");
+    check_color_pair(accepted, app.a.rect(),
+                     refused ? a_update : attempted_at_a, "accepted");
+    if (!overlap) {
+      check_color_pair(attempted, app.b.rect(), b_initial, "attempted");
+      check_color_pair(accepted, app.b.rect(), b_initial, "accepted");
+    }
+    CHECK(attempted.at(6, 1).text == "Q");
+    CHECK(accepted.at(6, 1).text == "Q");
+
+    {
+      INFO("producer A");
+      check_ordinary_calls(app.a.calls(frame), app.a.rect(), a_borrows[frame],
+                           a_revisions[frame], a_acks[frame]);
+    }
+    {
+      INFO("producer B");
+      check_ordinary_calls(app.b.calls(frame), app.b.rect(), b_borrows[frame],
+                           1, b_acks[frame]);
+    }
+    CHECK(app.dirty_after[frame][0] == refused);
+    CHECK_FALSE(app.dirty_after[frame][1]);
+  }
+
+  CHECK(app.errors.size() == 1);
+  CHECK(std::ranges::count_if(app.errors, [](const ErrorEvent& error) {
+          return error.source == "recovery-sink" &&
+                 error.severity == Severity::Warning;
+        }) == 1);
+}
+
+} // namespace
+
+TEST_CASE("ordinary ANSI persistent overlap keeps main's frame behavior",
+          "[pixelsurface][app][ansi][ordinary-ansi-418]") {
+  SECTION("overlap A then B") {
+    check_ordinary_overlap(true, false, false);
+  }
+  SECTION("overlap B then A") {
+    check_ordinary_overlap(true, true, false);
+  }
+  SECTION("disjoint A then B") {
+    check_ordinary_overlap(false, false, false);
+  }
+  SECTION("disjoint B then A") {
+    check_ordinary_overlap(false, true, false);
+  }
+  SECTION("overlap A then B with clean B declining update and repeat borrows") {
+    check_ordinary_overlap(true, false, true);
+  }
+}
+
+namespace {
+
+constexpr Rect force_target{0, 0, 1, 1};
+constexpr std::size_t force_replay_frame = 2;
+
+struct ForceDraws {
+  int target_text{};
+  int withheld_text{};
+  int images{};
+  int target_text_before_image{};
+};
+
+// A non-resident, two-cell test protocol. The first cell takes a space, the
+// authored "A", or an image marker. The second takes "0" or "1".
+class ForceWitnessDriver final : public TerminalDriver {
+ public:
+  bool withhold_target{};
+  std::vector<ForceDraws> draws;
+
+  auto init() -> std::expected<void, ErrorEvent> override { return {}; }
+  auto capabilities() const noexcept -> Capabilities override {
+    return {.truecolor = true};
+  }
+  auto preferred_pixel_extent(Rect cells) const noexcept -> Extent override {
+    return {cells.w, 2 * cells.h};
+  }
+
+  auto draw_text(int x, int y, std::string_view text, Rgb, Rgb, Attr)
+      -> void override {
+    REQUIRE(y == 0);
+    if (x == force_target.x) {
+      REQUIRE((text == " " || text == "A"));
+      ++m_draws.target_text;
+      if (withhold_target) {
+        ++m_draws.withheld_text;
+        return;
+      }
+    } else {
+      REQUIRE(x == 1);
+      REQUIRE((text == "0" || text == "1"));
+    }
+    m_wire += text;
+  }
+
+  auto draw_image(Rect cells, const Image& image)
+      -> std::expected<void, ErrorEvent> override {
+    CHECK(cells == force_target);
+    CHECK(Extent{image.width(), image.height()} == Extent{1, 2});
+    CHECK(std::ranges::equal(image.pixels(), a_initial));
+    ++m_draws.images;
+    m_draws.target_text_before_image = m_draws.target_text;
+    m_wire += 'I';
+    tally_image_transmit(1);
+    return {};
+  }
+
+  auto flush() -> void override {
+    (void)emit_frame(m_wire);
+    draws.push_back(m_draws);
+    m_draws = {};
+    m_wire.clear();
+  }
+
+ private:
+  ForceDraws m_draws;
+  std::string m_wire;
+};
+
+class ForceWitnessApp final : public App {
+ public:
+  OrdinaryRaster target{force_target, "A", a_initial};
+  RecoverySink sink;
+  std::vector<FrameObservation> observations;
+  std::vector<bool> dirty_after;
+  std::size_t rendered{};
+
+  auto run(bool withhold_replay_text, int frames) -> const ForceWitnessDriver& {
+    auto selected = std::make_unique<ForceWitnessDriver>();
+    m_selected = selected.get();
+    CHECK(m_selected->max_pinned_images() == 0);
+    m_withhold_replay_text = withhold_replay_text;
+    set_clock(&m_clock);
+    set_frame_observer([this](const FrameObservation& observation) {
+      observations.push_back(observation);
+      dirty_after.push_back(target.content_dirty());
+    });
+    test_run_frames(frames, 2, 1, nullptr, std::move(selected));
+    return *m_selected;
+  }
+
+ protected:
+  auto on_render(Screen& screen) -> void override {
+    driver().set_output(&sink);
+    m_selected->withhold_target =
+        m_withhold_replay_text && rendered == force_replay_frame;
+    target.begin_frame(rendered);
+    screen.clear();
+    target.draw(screen);
+    screen.write_text(1, 0, rendered == 0 ? "0" : "1", {}, {});
+    render_pixel_regions(target);
+    ++rendered;
+  }
+
+ private:
+  ForceWitnessDriver* m_selected{};
+  bool m_withhold_replay_text{};
+  SyntheticClock m_clock;
+};
+
+// Decode only bytes that reached ByteSink::write. Keep the attempted state
+// separate so a refused replay cannot advance the committed raster's frame.
+struct ForceDisplay {
+  char target{};
+  char neighbor{};
+  std::optional<std::size_t> raster_frame;
+
+  auto apply(std::string_view wire, std::size_t frame) -> void {
+    for (const char byte : wire) {
+      if (byte == '0' || byte == '1') {
+        neighbor = byte;
+      } else {
+        REQUIRE((byte == ' ' || byte == 'A' || byte == 'I'));
+        target = byte;
+        if (byte == 'I')
+          raster_frame = frame;
+        else
+          raster_frame.reset();
+      }
+    }
+  }
+};
+
+struct ForceExpectedFrame {
+  std::string_view wire;
+  int target_text_attempts;
+  int target_writes_before_image;
+  int image_draws;
+  bool accepted;
+  char target_before_image;
+  std::size_t committed_raster_frame;
+  char committed_neighbor;
+  bool isolated_replay{};
+};
+
+auto check_force_witness(bool withhold_replay_text, bool refuse_neighbor,
+                         const ForceExpectedFrame& replay) -> void {
+  ForceWitnessApp app;
+  app.sink.refused.clear();
+  if (refuse_neighbor) app.sink.refused.push_back(1);
+  if (!replay.accepted) app.sink.refused.push_back(force_replay_frame);
+  std::vector<ForceExpectedFrame> frames{
+      {" 0I", 1, 1, 1, true, ' ', 0, '0'},
+      {"1", 0, 0, 0, !refuse_neighbor, 'I', 0, refuse_neighbor ? '0' : '1'},
+      replay,
+  };
+  // Stop at the replay in the refusal control. The other runs include an
+  // extra identical frame to prove the target and neighbor have gone quiet.
+  if (replay.accepted)
+    frames.push_back(
+        {"", 0, 0, 0, true, 'I', replay.committed_raster_frame, '1'});
+  const auto& driver =
+      app.run(withhold_replay_text, static_cast<int>(frames.size()));
+  REQUIRE(app.rendered == frames.size());
+  REQUIRE(app.sink.frames.size() == frames.size());
+  REQUIRE(app.sink.accepted.size() == frames.size());
+  REQUIRE(driver.draws.size() == frames.size());
+  REQUIRE(app.observations.size() == frames.size());
+  REQUIRE(app.dirty_after.size() == frames.size());
+
+  ForceDisplay committed;
+  for (std::size_t frame = 0; frame < frames.size(); ++frame) {
+    CAPTURE(frame);
+    const auto& want = frames[frame];
+    const auto& draws = driver.draws[frame];
+    const auto& observation = app.observations[frame];
+    const std::string_view wire = app.sink.frames[frame];
+    const bool accepted = app.sink.accepted[frame];
+    CHECK(wire == want.wire);
+    CHECK(accepted == want.accepted);
+    CHECK(observation.output_accepted == accepted);
+    CHECK(observation.bytes.total() == wire.size());
+    CHECK(draws.target_text == want.target_text_attempts);
+    CHECK(draws.images == want.image_draws);
+    CHECK(draws.withheld_text ==
+          (frame == force_replay_frame && withhold_replay_text
+               ? draws.target_text
+               : 0));
+    if (draws.images != 0)
+      CHECK(draws.target_text_before_image == want.target_text_attempts);
+
+    const auto image_writes = std::ranges::count(wire, 'I');
+    CHECK(image_writes == want.image_draws);
+    CHECK(observation.bytes.image_transmit ==
+          static_cast<std::uint64_t>(image_writes));
+    const auto image_at = wire.find('I');
+    const auto prefix = wire.substr(0, image_at);
+    const auto target_writes_before_image =
+        std::ranges::count(prefix, ' ') + std::ranges::count(prefix, 'A');
+    CHECK(target_writes_before_image == want.target_writes_before_image);
+
+    auto attempted = committed;
+    attempted.apply(prefix, frame);
+    const char target_before_image = attempted.target;
+    CHECK(target_before_image == want.target_before_image);
+    if (image_at != std::string_view::npos)
+      attempted.apply(wire.substr(image_at), frame);
+    if (accepted) committed = attempted;
+    CHECK(committed.target == 'I');
+    CHECK(committed.raster_frame == want.committed_raster_frame);
+    CHECK(committed.neighbor == want.committed_neighbor);
+
+    const bool isolated_replay =
+        frame == force_replay_frame && accepted && image_writes == 1 &&
+        target_writes_before_image == 0 && target_before_image == 'I';
+    CHECK(isolated_replay == want.isolated_replay);
+    check_ordinary_calls(app.target.calls(frame), force_target,
+                         want.image_draws, 1, frame == 0 ? 1 : 0);
+    CHECK_FALSE(app.dirty_after[frame]);
+  }
+}
+
+} // namespace
+
+TEST_CASE("refused neighbor forces clean raster replay without a target write",
+          "[pixelsurface][app][refusal][force-witness-418]") {
+  SECTION("filtered replay after neighbor refusal") {
+    check_force_witness(true, true, {"1I", 1, 0, 1, true, 'I', 2, '1', true});
+  }
+  SECTION("full cell repair after neighbor refusal") {
+    check_force_witness(false, true, {" 1I", 1, 1, 1, true, ' ', 2, '1'});
+  }
+  SECTION("filtered replay after neighbor acceptance") {
+    check_force_witness(true, false, {"", 0, 0, 0, true, 'I', 0, '1'});
+  }
+  SECTION("sink refuses the filtered replay") {
+    check_force_witness(true, true, {"1I", 1, 0, 1, false, 'I', 0, '0'});
+  }
 }

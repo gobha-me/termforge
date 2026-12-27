@@ -10,11 +10,14 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "termforge/core/styled_text.hpp"
@@ -24,6 +27,7 @@ namespace termforge {
 
 class Renderer;
 class App;
+class ScrollView;
 
 // A single terminal cell: one grapheme token, fg/bg color, optional image ref.
 //
@@ -161,6 +165,8 @@ class Screen {
   auto restore_cell(int x, int y, const Cell& cell, std::string_view text)
       -> void;
   auto clear_cell(int x, int y) -> void;
+  auto record_scroll_view_paint(Rect clip) -> void;
+  auto invalidate_scroll_view_fallbacks(Rect clip) noexcept -> void;
   auto maybe_reclaim_spills_after_mutation() -> void;
   auto reclaim_unused_spills() const -> void;
 
@@ -168,6 +174,48 @@ class Screen {
   // hand-off private avoids exposing Screen's vector representation as API.
   friend class Renderer;
   friend class App;
+  // ScrollView re-homes clipped cell text without sharing spill tokens.
+  friend class ScrollView;
+
+  // Only the App Screen tracks paint during submission. A copied or moved
+  // grid does not take the frame state with it, and assignment preserves
+  // the destination Screen's own frame state.
+  struct ScrollViewPaint {
+    struct CellCutoff {
+      std::size_t first_region{0};
+      std::size_t pad_wide_before{0};
+
+      CellCutoff() = default;
+      // Ordinary paint advances the cutoff and drops any older edge padding.
+      CellCutoff(std::size_t first) noexcept : first_region(first) {}
+
+      auto saved_text(std::size_t region, std::string_view text) const noexcept
+          -> std::string_view;
+    };
+
+    struct Frame {
+      std::size_t next_region{0};
+      std::map<std::pair<int, int>, CellCutoff> first_region_by_cell;
+
+      // Clang checks optional<Frame> before the enclosing class is complete.
+      Frame() noexcept(noexcept(decltype(first_region_by_cell){})) = default;
+    };
+    std::optional<Frame> frame;
+
+    ScrollViewPaint() = default;
+    ScrollViewPaint(const ScrollViewPaint&) noexcept {}
+    auto operator=(const ScrollViewPaint& other) noexcept -> ScrollViewPaint& {
+      if (this != &other && frame) {
+        // Replacing the grid supersedes every fallback saved so far.
+        for (auto& entry : frame->first_region_by_cell)
+          entry.second = frame->next_region;
+      }
+      return *this;
+    }
+  };
+  ScrollViewPaint m_scroll_view_paint;
+  auto scroll_view_cell_cutoff(int x, int y) const noexcept
+      -> ScrollViewPaint::CellCutoff;
 
   int m_cols{0};
   int m_rows{0};

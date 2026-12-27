@@ -14,10 +14,12 @@
 #include <initializer_list>
 #include <istream>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <ostream>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -28,13 +30,20 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include "core/pixel_viewport.hpp"
 #include "detail/encoded.hpp"
 #include "detail/keyboard.hpp"
+#include "detail/payload_hash.hpp"
 #include "detail/placement.hpp"
 #include "detail/requirements.hpp"
+#include "detail/sample.hpp"
 #include "detail/trace.hpp"
+#include "detail/utf8.hpp"
+#include "detail/width.hpp"
 #include "detail/winch.hpp"
+#include "termforge/drivers/ansi_rgb_driver.hpp"
 #include "termforge/drivers/fallback_driver.hpp"
+#include "termforge/widgets/scroll_view.hpp"
 
 namespace termforge {
 
@@ -97,6 +106,58 @@ auto restore_continue_handler() noexcept -> void {
 [[nodiscard]] auto enhanced_image_path(const TerminalDriver& driver) -> bool {
   const Capabilities caps = driver.capabilities();
   return caps.kitty_graphics || caps.truecolor;
+}
+
+[[nodiscard]] auto pixel_coverage(Rect destination,
+                                  const ImagePlacementOptions& placement,
+                                  Extent extent, const TerminalDriver& driver)
+    -> Rect {
+  if (placement.fit == PlacementFit::Exact) {
+    if (placement.source) extent = {placement.source->w, placement.source->h};
+    extent.w += placement.pixel_offset.x;
+    extent.h += placement.pixel_offset.y;
+    const Extent cells = driver.image_cell_extent(extent);
+    destination.w = std::min(destination.w, cells.w);
+    destination.h = std::min(destination.h, cells.h);
+  }
+  return destination;
+}
+
+[[nodiscard]] auto ansi_repair_unavailable() -> ErrorEvent {
+  return {Severity::Warning, "app",
+          "ScrollView pixel region: ANSI repair payload is unavailable"};
+}
+
+[[nodiscard]] auto viewport_splits_wide_glyph(Rect destination,
+                                              const Screen& screen,
+                                              const auto& saved_at) -> bool {
+  const auto resolved = [&](int x, int y) {
+    const auto& cell = screen.at(x, y);
+    if (cell == Cell{}) {
+      if (const auto saved = saved_at(x, y))
+        return std::pair{saved->cell.blank(), saved->text};
+    }
+    return std::pair{cell.blank(), screen.text_at(x, y)};
+  };
+  const auto continues_glyph = [&](int x, int y) {
+    constexpr std::string_view continuation{"\0", 1};
+    if (x >= screen.cols() || y >= screen.rows() ||
+        resolved(x, y).second != continuation)
+      return false;
+    if (x == 0) return true;
+    const auto [blank, lead] = resolved(x - 1, y);
+    if (blank) return false;
+    // A nonblank lead with unresolved text leaves ownership uncertain.
+    char32_t base = 0;
+    std::size_t length = 0;
+    return !detail::utf8_decode(lead, base, length) ||
+           detail::char_width(base) == 2;
+  };
+  for (int y = destination.y; y < destination.y + destination.h; ++y)
+    if (continues_glyph(destination.x, y) ||
+        continues_glyph(destination.x + destination.w, y))
+      return true;
+  return false;
 }
 
 [[nodiscard]] auto same_capabilities(const Capabilities& a,
@@ -1511,6 +1572,8 @@ auto App::setup() -> std::expected<void, ErrorEvent> {
   // short-circuits on the push itself.
   m_caps = {};
   m_persistent_pixels.clear();
+  m_ansi_cells.clear();
+  m_pending_ansi_cells.clear();
   m_retiring_pixels.clear();
   m_pixel_placement_fallbacks.clear();
   if (auto r = m_term.query_capabilities(); r) m_caps = *r;
@@ -1687,8 +1750,8 @@ auto App::run_loop() -> int {
   // documented path claimed to.
   //
   // The frame is abandoned mid-flight: a throw from on_render skips
-  // present(), restore_backdrop(), flush_pixel_regions() and the frame's
-  // single flush(), so the Screen can be left dimmed under an overlay.
+  // present(), flush_pixel_regions() and the frame's single flush(), so the
+  // Screen can be left dimmed under an overlay.
   // Harmless because the loop is over — but it is the first thing to fix if
   // catching-and-resuming ever becomes a feature.
   // #97: the terminal is fully up here and no frame has run -- the one point
@@ -1804,6 +1867,11 @@ auto App::frame_step() -> void {
       region.pending_visible = false;
       region.touched_wire = false;
     }
+    struct ScrollViewPaintScope {
+      Screen::ScrollViewPaint& paint;
+      ~ScrollViewPaintScope() { paint.frame.reset(); }
+    } scroll_view_paint{m_screen->m_scroll_view_paint};
+    scroll_view_paint.paint.frame.emplace();
     if (observing) phase_started = std::chrono::steady_clock::now();
     on_render(*m_screen);
     if (observing) {
@@ -1814,22 +1882,10 @@ auto App::frame_step() -> void {
       phase_started = now;
     }
     render_overlays(*m_screen);
-    m_renderer->present(*m_screen);
-    restore_backdrop(*m_screen); // the overlay pass leaves no trace behind
-    // #148: the frame's images queue AFTER its cell diff but in the SAME flush.
-    // The order inside the buffer is the one the terminal composites: the cell
-    // diff paints text and blanks first, and the image's placeholder/id grid is
-    // appended last so it is not overwritten by that diff --
-    // collect_pixel_regions blanked the region's cells so present() emits
-    // spaces for them, and those spaces must precede, not follow, the image
-    // cells. queueing images last is also what makes "remove-then-write"
-    // single-buffer rather than a torn pair: a deletion/re-placement is emitted
-    // before the placeholder grid references it. flush_pixel_regions drives
-    // kitty's collection on EVERY RENDERED frame; a demand-idle frame
-    // deliberately does not touch driver state at all.
     flush_pixel_regions();
     if (observing) m_driver->measure_next_frame_write();
-    m_renderer->flush(); // #148: ONE write carries the whole rendered frame
+    m_renderer->flush();     // #148: ONE write carries the whole rendered frame
+    m_pixel_regions.clear(); // All frame-local payload borrows have been used.
     // #178/#304: an output route that refused this frame's bytes surfaces as an
     // ErrorEvent
     // rather than a silently dropped frame. flush() is `-> void` and pure, so
@@ -2171,6 +2227,8 @@ auto App::test_wire_headless(int cols, int rows, std::string* sink,
   // about.
   m_driver = std::move(driver);
   m_persistent_pixels.clear();
+  m_ansi_cells.clear();
+  m_pending_ansi_cells.clear();
   m_retiring_pixels.clear();
   m_pixel_placement_fallbacks.clear();
   m_driver->set_output(sink);
@@ -2472,6 +2530,11 @@ auto App::route_mouse_span(const MouseEvent& ev,
     if ((*it)->hit_test(ev.x, ev.y)) {
       return (*it)->on_event(ev);
     }
+    // Empty ScrollView cells only participate in vertical wheel routing.
+    if (ev.button == -1) {
+      const auto* view = dynamic_cast<const ScrollView*>(*it);
+      if (view && view->accepts_viewport_wheel(ev)) return (*it)->on_event(ev);
+    }
   }
   return false;
 }
@@ -2509,77 +2572,317 @@ auto App::collect_pixel_regions(Widget& widget) -> void {
   // enhanced frames or traversing hidden compound content.
   if (!m_driver || !enhanced_image_path(*m_driver) || !m_requirements_met)
     return;
-  collect_widget_pixels(widget);
-  const auto children = widget.pixel_children();
-  if (children.empty()) return; // ordinary leaves need no traversal allocation
+  // For a ScrollView slot, viewport is both the scratch Screen's physical
+  // bounds in App coordinates and the translation of its (0, 0) origin.
+  // Ordinary composites share their parent's Screen coordinates.
+  struct Visit {
+    Widget* widget;
+    std::optional<Rect> viewport;
+  };
+  std::vector<Visit> pending;
+  const Rect physical{0, 0, m_screen->cols(), m_screen->rows()};
+  auto push_children = [&](Widget& parent, std::optional<Rect> viewport) {
+    if (auto* view = dynamic_cast<ScrollView*>(&parent)) {
+      const Rect frame = viewport.value_or(physical);
+      const Rect local{0, 0, frame.w, frame.h};
+      if (!view->current_layout() || view->m_screen != local) return;
+      for (auto it = view->m_slots.rbegin(); it != view->m_slots.rend(); ++it) {
+        const Rect clip = it->clip;
+        if (clip.empty() || clip.intersect(local) != clip) continue;
+        // Both origins and the translated end are bounded by the App Screen.
+        pending.push_back(
+            {it->item.widget,
+             Rect{frame.x + clip.x, frame.y + clip.y, clip.w, clip.h}});
+      }
+    } else {
+      const auto children = parent.pixel_children();
+      for (auto it = children.rbegin(); it != children.rend(); ++it)
+        pending.push_back({*it, viewport});
+    }
+  };
+
+  collect_widget_pixels(widget, std::nullopt);
+  push_children(widget, std::nullopt);
+  if (pending.empty()) return;
+
   // Local traversal only: App owns no widget tree. Cycles/duplicate borrowed
   // children cannot collect or acknowledge the same producer twice.
-  std::vector<Widget*> pending(children.rbegin(), children.rend());
   std::vector<Widget*> visited{&widget};
   while (!pending.empty()) {
-    Widget* current = pending.back();
+    const auto [current, viewport] = pending.back();
     pending.pop_back();
     if (current == nullptr ||
         std::find(visited.begin(), visited.end(), current) != visited.end())
       continue;
     visited.push_back(current);
-    collect_widget_pixels(*current);
-    const auto children = current->pixel_children();
-    pending.insert(pending.end(), children.rbegin(), children.rend());
+    collect_widget_pixels(*current, viewport);
+    push_children(*current, viewport);
   }
 }
 
-auto App::collect_widget_pixels(Widget& widget) -> void {
+auto App::report_pixel_fallback(Widget* owner, std::size_t ordinal,
+                                PixelFallbackSignature signature,
+                                ErrorEvent error) -> void {
+  if (signature.reason == PixelFallbackSignature::Reason::SubmissionRefused &&
+      dynamic_cast<AnsiRgbDriver*>(m_driver.get()) != nullptr) {
+    // Both replay and fresh submission can fail at the same ordinal.
+    signature.diagnostic_source = error.source;
+    signature.diagnostic_message = error.message;
+    signature.diagnostic_severity = error.severity;
+  }
+  const auto fallback = std::find_if(
+      m_pixel_placement_fallbacks.begin(), m_pixel_placement_fallbacks.end(),
+      [&](const PixelPlacementFallback& candidate) {
+        return candidate.owner == owner && candidate.ordinal == ordinal;
+      });
+  if (fallback == m_pixel_placement_fallbacks.end()) {
+    m_pixel_placement_fallbacks.push_back({.owner = owner,
+                                           .ordinal = ordinal,
+                                           .signature = std::move(signature),
+                                           .seen = true});
+    m_input.push_error(std::move(error));
+    return;
+  }
+  if (fallback->signature != signature) {
+    fallback->signature = std::move(signature);
+    m_input.push_error(std::move(error));
+  }
+  fallback->seen = true;
+}
+
+auto App::collect_widget_pixels(Widget& widget, std::optional<Rect> viewport)
+    -> void {
   const auto regions = widget.pixel_regions();
+  const bool track_ansi =
+      dynamic_cast<AnsiRgbDriver*>(m_driver.get()) != nullptr;
+  // A Screen resized during on_render can also force a full cell diff.
+  // If the new grid is already known, borrow through normal collection.
+  const bool force_repaint =
+      m_pixel_force_repaint ||
+      (track_ansi &&
+       m_presented_grid != Extent{m_screen->cols(), m_screen->rows()});
   for (std::size_t ordinal = 0; ordinal < regions.size(); ++ordinal) {
     const Rect region = regions[ordinal];
+    const Rect visible =
+        viewport ? region.intersect({0, 0, viewport->w, viewport->h}) : region;
+    if (viewport && visible.empty()) continue;
+
+    Rect destination = visible;
+    if (viewport) {
+      destination.x += viewport->x;
+      destination.y += viewport->y;
+    }
+    const bool partial = viewport && visible != region;
+    const bool ansi_viewport = viewport && m_driver->max_pinned_images() == 0 &&
+                               !m_driver->capabilities().kitty_graphics;
     PixelRegionState state = widget.pixel_region_state(region);
     const ImagePlacementOptions placement = widget.pixel_placement(region);
 
     auto report_fallback = [&](PixelFallbackSignature signature,
                                ErrorEvent error) {
-      const auto fallback = std::find_if(
-          m_pixel_placement_fallbacks.begin(),
-          m_pixel_placement_fallbacks.end(),
-          [&](const PixelPlacementFallback& candidate) {
-            return candidate.owner == &widget && candidate.ordinal == ordinal;
-          });
-      if (fallback == m_pixel_placement_fallbacks.end()) {
-        m_pixel_placement_fallbacks.push_back(
-            PixelPlacementFallback{.owner = &widget,
-                                   .ordinal = ordinal,
-                                   .signature = signature,
-                                   .seen = true});
-        m_input.push_error(std::move(error));
-        return;
-      }
-      if (fallback->signature != signature) {
-        fallback->signature = signature;
-        m_input.push_error(std::move(error));
-      }
-      fallback->seen = true;
+      report_pixel_fallback(&widget, ordinal, signature, std::move(error));
     };
 
-    // Ask before borrowing a raster or blanking its authored cell Baseline.
-    if (!m_driver->supports_image_placement(placement)) {
+    using FallbackReason = PixelFallbackSignature::Reason;
+    auto refuse_crop = [&](std::string_view message,
+                           FallbackReason reason =
+                               FallbackReason::CropRefused) {
       report_fallback(
-          PixelFallbackSignature{
-              .reason = PixelFallbackSignature::Reason::PlacementUnsupported,
-              .placement = placement},
-          ErrorEvent{
-              Severity::Info, "app",
-              "pixel region: requested image placement is unsupported; using "
-              "the widget's cell Baseline"});
+          PixelFallbackSignature{.reason = reason, .placement = placement},
+          ErrorEvent{Severity::Warning, "app",
+                     std::format("ScrollView pixel region: {}", message)});
+    };
+
+    const auto find_retained = [&] {
+      return std::ranges::find_if(
+          m_persistent_pixels, [&](const PersistentPixelRegion& candidate) {
+            return candidate.owner == &widget && candidate.ordinal == ordinal;
+          });
+    };
+
+    const auto reconcile_retained = [&](PersistentPixelRegion& retained) {
+      retained.seen = true;
+      if (!retained.awaiting_terminal || !retained.pin) return;
+
+      // This receipt belongs to an earlier accepted write. Resolve it before
+      // any current-frame submission or fallback.
+      const auto status = m_driver->pinned_image_status(retained.pin);
+      if (!status.valid) {
+        retained.pin = {};
+        retained.content_ready = false;
+        retained.visible = false;
+        retained.awaiting_terminal = false;
+        retained.recreate = true;
+        return;
+      }
+      if (status.update_pending) return;
+
+      retained.awaiting_terminal = false;
+      const auto preferred_extent = std::exchange(
+          retained.acknowledgement_preferred_extent, std::nullopt);
+      const auto content_revision = std::exchange(
+          retained.acknowledgement_content_revision, std::nullopt);
+      if (!status.content_ready ||
+          status.content_revision < retained.expected_revision) {
+        // A rejected edit leaves the previous accepted root available.
+        retained.recreate = !status.content_ready;
+        return;
+      }
+      retained.content_ready = true;
+      retained.recreate = false;
+      if (preferred_extent) retained.preferred_extent = *preferred_extent;
+      if (content_revision && state.content_revision == *content_revision) {
+        widget.pixel_region_acknowledged(retained.acknowledgement_rect,
+                                         *content_revision);
+      }
+      state = widget.pixel_region_state(region);
+    };
+
+    const auto stage_pin_placement_withdrawal = [&] {
+      if (state.mode != PixelRegionMode::Persistent) return;
+      const auto retained = find_retained();
+      if (retained == m_persistent_pixels.end() || !retained->pin) return;
+
+      // The visible declaration still owns its root. Only the placement is
+      // omitted from this frame, as when final-grid preflight cancels a draw.
+      retained->pending_ansi_retirement = true;
+      reconcile_retained(*retained);
+    };
+
+    const auto stage_ansi_retirement = [&](bool preserve_blank_order) {
+      if (!ansi_viewport) return;
+      const auto retained = state.mode == PixelRegionMode::Persistent
+                                ? find_retained()
+                                : m_persistent_pixels.end();
+      const bool has_accepted =
+          retained != m_persistent_pixels.end() && retained->content_ready;
+      if (has_accepted) {
+        retained->seen = true;
+        retained->pending_ansi_retirement = true;
+      }
+
+      if (track_ansi || !preserve_blank_order || !has_accepted ||
+          !retained->visible)
+        return;
+      auto& refusal = m_pixel_regions.emplace_back();
+      const Rect accepted =
+          pixel_coverage(retained->destination, retained->placement,
+                         retained->extent, *m_driver);
+      refusal.prior_ansi_raster = accepted;
+
+      // Preserve the order for blanks already eligible here, provided
+      // nothing later submits over their run.
+      const Screen& screen = *m_screen;
+      const auto cols = static_cast<std::size_t>(screen.cols());
+      const auto& previous = m_renderer->last_presented();
+      const Rect old = accepted.intersect({0, 0, screen.cols(), screen.rows()});
+      if (previous.empty() ||
+          m_presented_grid != Extent{screen.cols(), screen.rows()})
+        return;
+      for (int y = old.y; y < old.y + old.h; ++y) {
+        Rect* run = nullptr;
+        for (int x = old.x; x < old.x + old.w; ++x) {
+          const Cell& cell = screen.at(x, y);
+          if (!cell.blank() ||
+              cell != previous[static_cast<std::size_t>(y) * cols +
+                               static_cast<std::size_t>(x)]) {
+            run = nullptr;
+            continue;
+          }
+          if (run == nullptr) {
+            refusal.ansi_prepaint_runs.push_back({x, y, 0, 1});
+            run = &refusal.ansi_prepaint_runs.back();
+          }
+          ++run->w;
+        }
+      }
+    };
+
+    const bool placement_supported =
+        m_driver->supports_image_placement(placement);
+    auto crop_probe = placement;
+    if (partial && !crop_probe.source)
+      crop_probe.source = PixelRect{0, 0, 1, 1};
+
+    // A clipped declaration may expose only padding or leave the entire
+    // accepted Exact source intact. Only a compatible, clean ANSI source
+    // supplies an extent we can use here without borrowing.
+    const bool check_accepted_exact =
+        placement_supported && crop_probe != placement && track_ansi &&
+        placement.fit == PlacementFit::Exact &&
+        state.mode == PixelRegionMode::Persistent && !state.content_dirty;
+    const auto accepted =
+        check_accepted_exact ? find_retained() : m_persistent_pixels.end();
+    if (accepted != m_persistent_pixels.end() && accepted->content_ready &&
+        !accepted->recreate &&
+        accepted->ansi_content_revision == state.content_revision &&
+        accepted->placement == placement &&
+        accepted->producer_rect.w == region.w &&
+        accepted->producer_rect.h == region.h) {
+      const auto measured = m_driver->reported_cell_pixel_size();
+      if (measured &&
+          *measured == m_driver->preferred_pixel_extent({0, 0, 1, 1})) {
+        const auto valid = detail::validate_placement(
+            placement, region, accepted->extent, *m_driver, m_driver->name(),
+            "pixel region");
+        if (valid) {
+          const auto mapped =
+              detail::crop_viewport_pixels(region, visible, destination,
+                                           placement, valid->source, *measured);
+          if (mapped && mapped->destination.empty()) {
+            stage_ansi_retirement(/*preserve_blank_order=*/false);
+            continue;
+          }
+          if (mapped && mapped->options == placement) crop_probe = placement;
+        }
+      }
+    }
+
+    // A source crop without a proven exception must be supported before
+    // borrowing anything.
+    const bool crop_refused = placement_supported && crop_probe != placement &&
+                              !m_driver->supports_image_placement(crop_probe);
+    if (!placement_supported || crop_refused) {
+      if (viewport) {
+        stage_pin_placement_withdrawal();
+        stage_ansi_retirement(/*preserve_blank_order=*/true);
+        refuse_crop("driver cannot honour the image placement");
+      } else {
+        report_fallback(
+            PixelFallbackSignature{
+                .reason = PixelFallbackSignature::Reason::PlacementUnsupported,
+                .placement = placement},
+            ErrorEvent{
+                Severity::Info, "app",
+                "pixel region: requested image placement is unsupported; "
+                "using the widget's cell Baseline"});
+      }
       continue;
+    }
+    if (partial && placement.fit == PlacementFit::Stretch &&
+        placement.pixel_offset != PixelPoint{}) {
+      stage_pin_placement_withdrawal();
+      refuse_crop("partially visible Stretch requires zero pixel offset");
+      continue;
+    }
+
+    Extent cell_pixels{};
+    if (viewport && placement.fit == PlacementFit::Exact) {
+      const auto measured = m_driver->reported_cell_pixel_size();
+      if (!measured ||
+          *measured != m_driver->preferred_pixel_extent({0, 0, 1, 1})) {
+        stage_pin_placement_withdrawal();
+        stage_ansi_retirement(/*preserve_blank_order=*/false);
+        refuse_crop("Exact coverage requires measured driver cell geometry",
+                    FallbackReason::ExactGeometryUnavailable);
+        continue;
+      }
+      cell_pixels = *measured;
     }
 
     PersistentPixelRegion* retained = nullptr;
     if (state.mode == PixelRegionMode::Persistent) {
-      const auto it = std::find_if(
-          m_persistent_pixels.begin(), m_persistent_pixels.end(),
-          [&](const PersistentPixelRegion& candidate) {
-            return candidate.owner == &widget && candidate.ordinal == ordinal;
-          });
+      const auto it = find_retained();
       if (it == m_persistent_pixels.end()) {
         m_persistent_pixels.push_back(
             PersistentPixelRegion{.owner = &widget, .ordinal = ordinal});
@@ -2587,58 +2890,77 @@ auto App::collect_widget_pixels(Widget& widget) -> void {
       } else {
         retained = &*it;
       }
-      retained->seen = true;
-
-      // An opaque initial pin is not drawable until Kitty answers OK. A
-      // replacement keeps its previously accepted root drawable while the new
-      // bytes are pending. Reconcile before borrowing or blanking.
-      if (retained->awaiting_terminal && retained->pin) {
-        const auto status = m_driver->pinned_image_status(retained->pin);
-        if (!status.valid) {
-          retained->pin = {};
-          retained->content_ready = false;
-          retained->visible = false;
-          retained->awaiting_terminal = false;
-          retained->recreate = true;
-        } else if (!status.update_pending) {
-          retained->awaiting_terminal = false;
-          if (status.content_ready &&
-              status.content_revision >= retained->expected_revision) {
-            retained->content_ready = true;
-            retained->recreate = false;
-            if (state.content_revision ==
-                retained->acknowledgement_content_revision) {
-              retained->owner->pixel_region_submitted(
-                  retained->acknowledgement_rect,
-                  retained->acknowledgement_content_revision);
-            }
-            state = widget.pixel_region_state(region);
-          } else {
-            // A rejected replacement leaves the old accepted root usable, but
-            // the dirty candidate was not accepted and must be asked for again.
-            retained->recreate = !status.content_ready;
-          }
-        }
-      }
+      reconcile_retained(*retained);
     }
+
+    const auto retire_placement = [&] {
+      if (retained == nullptr) return;
+      if (ansi_viewport || track_ansi)
+        retained->pending_ansi_retirement = true;
+      else
+        retained->visible = false;
+    };
+
+    const auto refuse_ansi_placement = [&] {
+      stage_ansi_retirement(/*preserve_blank_order=*/false);
+      retire_placement();
+    };
 
     // The widget cannot ask the driver itself, so hand generated pixels the
     // active tier's preferred extent. Encoded assets own a fixed declaration.
     const Extent px = m_driver->preferred_pixel_extent(region);
     bool needs_image = state.mode == PixelRegionMode::Immediate;
     if (retained != nullptr) {
-      const bool destination_extent_changed =
+      const bool producer_extent_changed =
           retained->content_ready && !retained->encoded &&
-          (retained->rect.w != region.w || retained->rect.h != region.h);
+          (retained->producer_rect.w != region.w ||
+           retained->producer_rect.h != region.h ||
+           retained->preferred_extent != px);
       needs_image = !retained->content_ready || state.content_dirty ||
-                    retained->recreate || destination_extent_changed ||
-                    m_pixel_force_repaint;
-      if (retained->awaiting_terminal) needs_image = false;
-      if (m_driver->max_pinned_images() == 0 &&
-          (!retained->visible || retained->rect != region ||
-           retained->placement != placement || m_pixel_force_repaint)) {
-        needs_image = true;
+                    retained->recreate || producer_extent_changed ||
+                    (track_ansi &&
+                     retained->ansi_content_revision != state.content_revision);
+      if (force_repaint) {
+        // A usable transactional pin only needs its placement repainted.
+        if (retained->pin && m_driver->supports_pinned_image_rollback()) {
+          const auto status = m_driver->pinned_image_status(retained->pin);
+          needs_image = needs_image || !status.valid || !status.content_ready;
+        } else {
+          needs_image = true;
+        }
       }
+      if (retained->awaiting_terminal) needs_image = false;
+      if (m_driver->max_pinned_images() == 0) {
+        // Built-in ANSI Exact uses the whole source and may occupy fewer
+        // cells than the declaration. Compare the actual wire placement.
+        const bool measured_ansi_exact =
+            ansi_viewport && !cell_pixels.empty() && retained->content_ready &&
+            dynamic_cast<AnsiRgbDriver*>(m_driver.get()) != nullptr;
+        const Rect mapped_destination =
+            measured_ansi_exact ? pixel_coverage(destination, placement,
+                                                 retained->extent, *m_driver)
+                                : destination;
+        // A fully visible whole-source mapping is independent of the
+        // producer's local origin. Extent changes are checked above.
+        const bool producer_rect_affects_placement =
+            !viewport || partial ||
+            (placement.fit != PlacementFit::Stretch && !measured_ansi_exact);
+        if (!retained->visible ||
+            (producer_rect_affects_placement &&
+             retained->producer_rect != region) ||
+            retained->destination != mapped_destination ||
+            retained->placement != placement || force_repaint) {
+          needs_image = true;
+        }
+      }
+    }
+
+    if (needs_image && !cell_pixels.empty() && placement.source &&
+        detail::declared_exact_crop_is_empty(region, visible, *placement.source,
+                                             placement.pixel_offset,
+                                             cell_pixels, px)) {
+      retire_placement();
+      continue;
     }
 
     const EncodedImage* encoded =
@@ -2666,10 +2988,10 @@ auto App::collect_widget_pixels(Widget& widget) -> void {
       if (!m_driver->supports_image_format(format)) {
         report_fallback(
             signature,
-            ErrorEvent{Severity::Info, "app",
+            ErrorEvent{viewport ? Severity::Warning : Severity::Info, "app",
                        "pixel region: encoded image format is unsupported; "
                        "using the widget's cell Baseline"});
-        if (retained != nullptr) retained->visible = false;
+        refuse_ansi_placement();
         continue;
       }
       if (encoded != nullptr) {
@@ -2680,7 +3002,7 @@ auto App::collect_widget_pixels(Widget& widget) -> void {
           invalid_signature.reason =
               PixelFallbackSignature::Reason::PayloadInvalid;
           report_fallback(invalid_signature, std::move(valid.error()));
-          if (retained != nullptr) retained->visible = false;
+          refuse_ansi_placement();
           continue;
         }
       }
@@ -2689,16 +3011,22 @@ auto App::collect_widget_pixels(Widget& widget) -> void {
     const bool supplied = payload_encoded ? encoded != nullptr
                                           : image != nullptr && !image->empty();
     const bool cached = retained != nullptr && retained->content_ready;
+    if (viewport && image != nullptr && image->empty()) {
+      refuse_crop("producer supplied an empty image",
+                  FallbackReason::EmptyImage);
+      refuse_ansi_placement();
+      continue;
+    }
     if (supplied || (!needs_image && cached)) {
       const Extent source_extent =
           payload_encoded
               ? (encoded != nullptr ? encoded->pixels : retained->extent)
               : (image != nullptr ? Extent{image->width(), image->height()}
                                   : retained->extent);
-      if (auto valid = detail::validate_placement(
-              placement, region, source_extent, *m_driver, m_driver->name(),
-              "pixel region");
-          !valid) {
+      auto valid = detail::validate_placement(placement, region, source_extent,
+                                              *m_driver, m_driver->name(),
+                                              "pixel region");
+      if (!valid) {
         report_fallback(
             PixelFallbackSignature{
                 .reason = PixelFallbackSignature::Reason::PlacementInvalid,
@@ -2711,39 +3039,409 @@ auto App::collect_widget_pixels(Widget& widget) -> void {
                 .payload_bytes =
                     encoded != nullptr ? encoded->bytes.size() : 0},
             std::move(valid.error()));
-        if (retained != nullptr) retained->visible = false;
+        retire_placement();
         continue;
+      }
+      auto wire_placement = placement;
+      if (viewport) {
+        const auto mapped =
+            detail::crop_viewport_pixels(region, visible, destination,
+                                         placement, valid->source, cell_pixels);
+        if (!mapped) {
+          refuse_crop(mapped.error());
+          retire_placement();
+          continue;
+        }
+        destination = mapped->destination;
+        if (destination.empty()) {
+          retire_placement();
+          continue;
+        }
+        wire_placement = mapped->options;
+        if (auto mapped_valid = detail::validate_placement(
+                wire_placement, destination, source_extent, *m_driver,
+                m_driver->name(), "ScrollView pixel region");
+            !mapped_valid) {
+          report_fallback(
+              PixelFallbackSignature{
+                  .reason = PixelFallbackSignature::Reason::PlacementInvalid,
+                  .placement = wire_placement,
+                  .extent = source_extent},
+              std::move(mapped_valid.error()));
+          retire_placement();
+          continue;
+        }
+        // A continuation can outlive its lead between sibling repaints.
+        // Check its owner whether the tail is live or saved by an image clear.
+        if (viewport_splits_wide_glyph(
+                destination, *m_screen,
+                [&](int x, int y) { return saved_pixel_cell(x, y); })) {
+          refuse_crop("crop boundary splits a wide cell glyph",
+                      FallbackReason::WideGlyphBoundary);
+          refuse_ansi_placement();
+          continue;
+        }
       }
       m_pixel_regions.push_back(
           {.owner = &widget,
            .ordinal = ordinal,
-           .rect = region,
+           .producer_rect = region,
+           .destination = destination,
            .payload = payload_encoded ? PixelRegion::Payload{encoded}
                                       : PixelRegion::Payload{image},
+           .preferred_extent = px,
            .placement = placement,
            .mode = state.mode,
            .content_dirty = state.content_dirty && supplied,
-           .content_revision = state.content_revision});
-
-      // An opaque Persistent root cannot be placed until its first terminal
-      // OK. Keep the Baseline in that upload frame; the accepted cached arm
-      // will blank it when the handle becomes drawable.
-      const bool awaiting_initial_opaque =
-          retained != nullptr && !retained->content_ready &&
-          encoded != nullptr &&
-          detail::requires_terminal_reply(encoded->format);
-      if (!awaiting_initial_opaque) {
-        for (int y = region.y; y < region.y + region.h; ++y)
-          for (int x = region.x; x < region.x + region.w; ++x)
-            m_screen->clear_cell(x, y);
+           .content_revision = state.content_revision,
+           .viewport = viewport.has_value()});
+      if (!track_ansi && ansi_viewport && supplied && retained != nullptr &&
+          retained->visible) {
+        m_pixel_regions.back().prior_ansi_raster =
+            pixel_coverage(retained->destination, retained->placement,
+                           retained->extent, *m_driver);
       }
-    } else if (retained != nullptr) {
-      retained->visible = false;
+
+      // A new opaque root needs terminal OK before it can cover the Baseline.
+      // In a viewport, an identity change or recreation retires the ready
+      // root too. A same-identity edit can still display the accepted root.
+      const bool awaiting_opaque_root =
+          retained != nullptr && encoded != nullptr &&
+          detail::requires_terminal_reply(encoded->format) &&
+          (!retained->content_ready ||
+           (viewport && m_driver->max_pinned_images() != 0 &&
+            (!retained->pin || retained->recreate || !retained->encoded ||
+             retained->format != encoded->format ||
+             retained->extent != encoded->pixels)));
+      if (!awaiting_opaque_root) {
+        auto& collected = m_pixel_regions.back();
+        // An ordinary widget can collect first and erase cells a later
+        // viewport must recover. Save the physical cells before either route
+        // blanks them, without retaining any widget payload.
+        const Screen& authored = *m_screen;
+        const Rect blanked =
+            destination.intersect({0, 0, authored.cols(), authored.rows()});
+        collected.blanked = blanked;
+        collected.authored_cells.reserve(static_cast<std::size_t>(blanked.w) *
+                                         static_cast<std::size_t>(blanked.h));
+        for (int y = blanked.y; y < blanked.y + blanked.h; ++y) {
+          for (int x = blanked.x; x < blanked.x + blanked.w; ++x) {
+            collected.authored_cells.push_back(
+                {authored.at(x, y), std::string{authored.text_at(x, y)}});
+            m_screen->clear_cell(x, y);
+          }
+        }
+        auto& paint = m_screen->m_scroll_view_paint.frame;
+        if (paint && !blanked.empty())
+          paint->next_region = m_pixel_regions.size();
+      }
+    } else {
+      if (ansi_viewport && cached && !state.content_dirty && image == nullptr)
+        report_fallback(
+            {.reason = PixelFallbackSignature::Reason::SubmissionRefused},
+            ansi_repair_unavailable());
+      retire_placement();
     }
   }
 }
 
+auto App::saved_pixel_cell(int x, int y) const
+    -> std::optional<SavedPixelCell> {
+  const auto cutoff = m_screen->scroll_view_cell_cutoff(x, y);
+  // Look through speculative blanks only as far back as the last paint or
+  // resize that superseded this cell.
+  for (auto next = m_pixel_regions.size(); next > cutoff.first_region;) {
+    const auto& region = m_pixel_regions[--next];
+    const Rect blanked = region.blanked;
+    if (region.authored_cells.empty() || !blanked.contains(x, y)) continue;
+    const auto& saved = region.authored_cell_at(x, y);
+    if (saved.cell != Cell{})
+      return SavedPixelCell{saved.cell, cutoff.saved_text(next, saved.text)};
+  }
+  return std::nullopt;
+}
+
+auto App::repair_refused_pixel_regions() -> void {
+  bool repaired = false;
+  const Screen& current = *m_screen;
+  const Rect physical{0, 0, current.cols(), current.rows()};
+  constexpr std::string_view continuation{"\0", 1};
+  const auto can_restore = [&](int x, int y) {
+    if (!physical.contains(x, y) || current.at(x, y) != Cell{}) return false;
+    return std::ranges::none_of(m_pixel_regions, [x, y](const PixelRegion& pr) {
+      return pr.coverage.contains(x, y);
+    });
+  };
+  const auto restore = [&](int x, int y, bool may_restore_tail) {
+    if (!can_restore(x, y)) return;
+    const auto saved = saved_pixel_cell(x, y);
+    if (!saved || saved->text == continuation) return;
+    char32_t base = 0;
+    std::size_t length = 0;
+    const bool wide = detail::utf8_decode(saved->text, base, length) &&
+                      detail::char_width(base) == 2;
+    if (wide) {
+      // Restore a wide glyph as a unit. A successful image or later
+      // application paint in its second cell leaves no room for the lead.
+      if (!may_restore_tail || !can_restore(x + 1, y)) return;
+      const auto tail = saved_pixel_cell(x + 1, y);
+      if (!tail || tail->text != continuation) return;
+      m_screen->restore_cell(x + 1, y, tail->cell, tail->text);
+    }
+    m_screen->restore_cell(x, y, saved->cell, saved->text);
+    repaired = true;
+  };
+
+  for (auto it = m_pixel_regions.rbegin(); it != m_pixel_regions.rend(); ++it) {
+    // Only a viewport refusal triggers repair. An ordinary region's saved
+    // cells may supply the baseline, and its successful image may cover it.
+    if (!it->viewport || !it->coverage.empty()) continue;
+    const Rect repair = it->blanked.intersect(physical);
+    for (int y = repair.y; y < repair.y + repair.h; ++y)
+      for (int x = repair.x; x < repair.x + repair.w; ++x)
+        restore(x, y, repair.contains(x + 1, y));
+  }
+  // Queue the repair in this frame's single write so a synchronous image
+  // refusal leaves the authored cells and the renderer's shadow in agreement.
+  if (repaired) m_renderer->present(*m_screen);
+}
+
 auto App::flush_pixel_regions() -> void {
+  // The Renderer shadow records cells before ANSI rasters overlay them.
+  // Save cells the normal diff skips inside an accepted raster's footprint.
+  struct SkippedAnsiCell {
+    int x;
+    int y;
+    Cell cell;
+    int width;
+    bool before_diff;
+  };
+  std::vector<SkippedAnsiCell> skipped_cells;
+  const Screen& screen = *m_screen;
+  const Rect physical{0, 0, screen.cols(), screen.rows()};
+  const auto cols = static_cast<std::size_t>(physical.w);
+  const auto& previous = m_renderer->last_presented();
+  const bool track_ansi =
+      dynamic_cast<AnsiRgbDriver*>(m_driver.get()) != nullptr;
+  const bool ansi_raster = m_driver->max_pinned_images() == 0 &&
+                           !m_driver->capabilities().kitty_graphics;
+  const auto find_persistent = [&](const PixelRegion& pr) {
+    return std::ranges::find_if(
+        m_persistent_pixels, [&](const PersistentPixelRegion& state) {
+          return state.owner == pr.owner && state.ordinal == pr.ordinal;
+        });
+  };
+
+  // Collection clears cells speculatively, but only this grid can authorize
+  // a draw. Keep each entry and its snapshot stride for ordered cell repair.
+  using FallbackReason = PixelFallbackSignature::Reason;
+  for (auto& pr : m_pixel_regions) {
+    if (!pr.viewport || pr.owner == nullptr) continue;
+    const auto state = pr.mode == PixelRegionMode::Persistent
+                           ? find_persistent(pr)
+                           : m_persistent_pixels.end();
+    const auto cancel = [&] {
+      if (state != m_persistent_pixels.end()) {
+        // Reuse the accepted-write placement withdrawal used by ANSI.
+        state->pending_ansi_retirement = true;
+        if (ansi_raster && state->visible)
+          pr.prior_ansi_raster = pixel_coverage(
+              state->destination, state->placement, state->extent, *m_driver);
+      }
+      pr.owner = nullptr;
+    };
+    const auto refuse = [&](std::string_view message,
+                            FallbackReason reason =
+                                FallbackReason::CropRefused) {
+      report_pixel_fallback(
+          pr.owner, pr.ordinal, {.reason = reason, .placement = pr.placement},
+          {Severity::Warning, "app",
+           std::format("ScrollView pixel region: {}", message)});
+      cancel();
+    };
+
+    const Rect clipped = pr.destination.intersect(physical);
+    if (clipped.empty()) {
+      cancel();
+      continue;
+    }
+    const bool clipped_late = clipped != pr.destination;
+    // A slot's local origin is (0,0). The final physical grid can only
+    // remove trailing rows/columns from the collected destination.
+    const Rect visible{std::max(0, pr.producer_rect.x),
+                       std::max(0, pr.producer_rect.y), clipped.w, clipped.h};
+    auto crop_probe = pr.placement;
+    if (clipped_late && pr.placement.fit == PlacementFit::Stretch &&
+        !crop_probe.source)
+      crop_probe.source = PixelRect{0, 0, 1, 1};
+    if (!m_driver->supports_image_placement(crop_probe)) {
+      refuse("driver cannot honour the image placement");
+      continue;
+    }
+    if (!clipped_late && pr.placement.fit == PlacementFit::Stretch &&
+        visible == pr.producer_rect)
+      continue;
+    if (pr.placement.fit == PlacementFit::Stretch &&
+        pr.placement.pixel_offset != PixelPoint{}) {
+      refuse("partially visible Stretch requires zero pixel offset");
+      continue;
+    }
+
+    Extent cell_pixels{};
+    if (pr.placement.fit == PlacementFit::Exact) {
+      const auto measured = m_driver->reported_cell_pixel_size();
+      if (!measured ||
+          *measured != m_driver->preferred_pixel_extent({0, 0, 1, 1})) {
+        refuse("Exact coverage requires measured driver cell geometry",
+               FallbackReason::ExactGeometryUnavailable);
+        continue;
+      }
+      cell_pixels = *measured;
+    }
+    const Extent extent = std::visit(
+        [&](const auto* image) -> Extent {
+          if (image == nullptr)
+            return state == m_persistent_pixels.end() ? Extent{}
+                                                      : state->extent;
+          if constexpr (std::is_same_v<decltype(image), const Image*>)
+            return {image->width(), image->height()};
+          else
+            return image->pixels;
+        },
+        pr.payload);
+    // Collection validated the original source against this root. Exact
+    // may already have trimmed trailing padding, which cannot supply pixels.
+    const auto source =
+        pr.placement.source.value_or(PixelRect{0, 0, extent.w, extent.h});
+    const auto mapped = detail::crop_viewport_pixels(
+        pr.producer_rect, visible, clipped, pr.placement, source, cell_pixels);
+    if (!mapped) {
+      refuse(mapped.error());
+      continue;
+    }
+    if (mapped->destination.empty()) {
+      cancel();
+      continue;
+    }
+    if (!m_driver->supports_image_placement(mapped->options)) {
+      refuse("driver cannot honour the image placement");
+      continue;
+    }
+    if (const auto valid = detail::validate_placement(
+            mapped->options, mapped->destination, extent, *m_driver,
+            m_driver->name(), "ScrollView pixel region");
+        !valid) {
+      report_pixel_fallback(pr.owner, pr.ordinal,
+                            {.reason = FallbackReason::PlacementInvalid,
+                             .placement = mapped->options,
+                             .extent = extent},
+                            valid.error());
+      cancel();
+      continue;
+    }
+    if (clipped_late && viewport_splits_wide_glyph(
+                            mapped->destination, screen, [&](int x, int y) {
+                              return saved_pixel_cell(x, y);
+                            })) {
+      refuse("crop boundary splits a wide cell glyph",
+             FallbackReason::WideGlyphBoundary);
+      continue;
+    }
+    pr.destination = mapped->destination;
+    pr.placement = mapped->options;
+  }
+
+  AnsiCellProjections ansi_cells;
+  m_pending_ansi_cells.clear();
+
+  const Extent grid{physical.w, physical.h};
+  const bool same_grid = !previous.empty() && m_presented_grid == grid;
+  const auto skipped_at = [&](int x, int y) -> std::optional<SkippedAnsiCell> {
+    if (!same_grid) return std::nullopt;
+    constexpr std::string_view continuation{"\0", 1};
+    // The diff emits a wide glyph from its lead, even when the raster only
+    // covers the tail.
+    const bool tail = screen.text_at(x, y) == continuation;
+    const int lead = tail ? x - 1 : x;
+    if (lead < 0) return std::nullopt;
+    const Cell& cell = screen.at(lead, y);
+    if (cell != previous[static_cast<std::size_t>(y) * cols +
+                         static_cast<std::size_t>(lead)])
+      return std::nullopt;
+    const auto text = screen.text_at(lead, y);
+    char32_t base = 0;
+    std::size_t length = 0;
+    const int width =
+        detail::utf8_decode(text, base, length) && detail::char_width(base) == 2
+            ? 2
+            : 1;
+    if ((!cell.blank() && text.empty()) || (tail && width != 2))
+      return std::nullopt;
+    return SkippedAnsiCell{lead, y, cell, width, false};
+  };
+
+  if (track_ansi) ansi_cells = prepare_ansi_display(physical, same_grid);
+  if (!track_ansi && same_grid) {
+    for (auto& pr : m_pixel_regions) {
+      const Rect old = pr.prior_ansi_raster.intersect(physical);
+      if (old.empty()) continue;
+      std::erase_if(pr.ansi_prepaint_runs, [&](Rect run) {
+        return std::ranges::any_of(
+            m_pixel_regions, [&](const PixelRegion& other) {
+              return other.owner != nullptr &&
+                     !other.destination.intersect(run).empty();
+            });
+      });
+      auto early = pr.ansi_prepaint_runs.begin();
+      for (int y = old.y; y < old.y + old.h; ++y) {
+        for (int x = old.x; x < old.x + old.w; ++x) {
+          while (early != pr.ansi_prepaint_runs.end() &&
+                 (early->y < y || (early->y == y && early->x + early->w <= x)))
+            ++early;
+          auto saved = skipped_at(x, y);
+          if (!saved) continue;
+          saved->before_diff = saved->cell.blank() &&
+                               early != pr.ansi_prepaint_runs.end() &&
+                               early->contains(x, y);
+          skipped_cells.push_back(*saved);
+        }
+      }
+    }
+    // Footprints can overlap, and both halves can name the same wide glyph.
+    // Keep one paint per cell, preferring the established early blank order.
+    const auto position = [cols](const SkippedAnsiCell& cell) {
+      return static_cast<std::size_t>(cell.y) * cols +
+             static_cast<std::size_t>(cell.x);
+    };
+    std::ranges::sort(skipped_cells, [&](const auto& a, const auto& b) {
+      if (position(a) != position(b)) return position(a) < position(b);
+      return a.before_diff && !b.before_diff;
+    });
+    const auto duplicate = std::ranges::unique(skipped_cells, {}, position);
+    skipped_cells.erase(duplicate.begin(), duplicate.end());
+  }
+  const auto paint_cell = [&](const SkippedAnsiCell& saved) {
+    const auto text = saved.cell.blank() ? std::string_view{" "}
+                                         : screen.text_at(saved.x, saved.y);
+    m_driver->draw_text(saved.x, saved.y, text, saved.cell.fg, saved.cell.bg,
+                        saved.cell.attrs);
+  };
+  for (const auto& saved : skipped_cells)
+    if (saved.before_diff) paint_cell(saved);
+
+  if (ansi_cells.empty()) {
+    m_renderer->present(screen);
+  } else {
+    m_renderer->present_observed(
+        screen, [&](int x, int y, const Cell& cell, std::string_view text) {
+          const auto affected = ansi_cells.lower_bound({y, x - 1});
+          if (affected != ansi_cells.end() && affected->first.first == y &&
+              affected->first.second <= x + 2)
+            project_ansi_text(ansi_cells, x, y, ansi_text_cell(cell, text));
+        });
+  }
+  m_presented_grid = grid;
+
   // The frame's image window, and the only correct place in the frame for an
   // image draw. Despite the name it does NOT flush -- since #148 the frame's
   // single flush is Renderer::flush() after this returns, and this window's
@@ -2787,35 +3485,92 @@ auto App::flush_pixel_regions() -> void {
 
   // Ungated: m_pixel_regions can only be non-empty if collect_pixel_regions
   // already passed the same test.
-  for (const auto& pr : m_pixel_regions) {
+  for (auto& pr : m_pixel_regions) {
+    if (pr.owner == nullptr)
+      continue; // Viewport refusal has no image to submit.
+    auto report_refusal = [&](ErrorEvent error) {
+      if (pr.viewport) {
+        error.severity = Severity::Warning;
+        report_pixel_fallback(
+            pr.owner, pr.ordinal,
+            {.reason = PixelFallbackSignature::Reason::SubmissionRefused},
+            std::move(error));
+      } else {
+        m_input.push_error(std::move(error));
+      }
+    };
     if (pr.mode == PixelRegionMode::Immediate) {
       std::expected<void, ErrorEvent> drawn;
+      Extent extent;
       if (const auto* raw = std::get_if<const Image*>(&pr.payload)) {
-        drawn = m_driver->draw_image(pr.rect, **raw, pr.placement);
+        extent = {(*raw)->width(), (*raw)->height()};
+        drawn = m_driver->draw_image(pr.destination, **raw, pr.placement);
       } else {
-        drawn = m_driver->draw_image(
-            pr.rect, **std::get_if<const EncodedImage*>(&pr.payload),
-            pr.placement);
+        const auto* encoded = std::get<const EncodedImage*>(pr.payload);
+        extent = encoded->pixels;
+        drawn = m_driver->draw_image(pr.destination, *encoded, pr.placement);
       }
-      if (!drawn) {
-        m_input.push_error(std::move(drawn.error()));
+      if (drawn) {
+        if (track_ansi) {
+          pr.ansi_writer = ++m_next_ansi_writer;
+          pr.ansi_emitted = true;
+        }
+        pr.coverage = ansi_raster ? pixel_coverage(pr.destination, pr.placement,
+                                                   extent, *m_driver)
+                                  : pr.blanked.intersect(pr.destination);
+      } else {
+        report_refusal(std::move(drawn.error()));
       }
       continue;
     }
 
-    const auto state_it = std::find_if(
-        m_persistent_pixels.begin(), m_persistent_pixels.end(),
-        [&](const PersistentPixelRegion& candidate) {
-          return candidate.owner == pr.owner && candidate.ordinal == pr.ordinal;
-        });
+    const auto state_it = find_persistent(pr);
     if (state_it == m_persistent_pixels.end()) continue;
     auto& state = *state_it;
     if (transactional_pins && !state.frame_start)
       state.frame_start = PixelImageFrameState{state.pin, state.content_ready,
                                                state.awaiting_terminal};
 
+    // A clean non-resident image can have acquired a legal new placement
+    // after collection. Borrow only once the new mapping has passed preflight.
+    if (pr.viewport && m_driver->max_pinned_images() == 0 &&
+        state.content_ready && !state.recreate &&
+        (state.destination != pr.destination ||
+         state.placement != pr.placement) &&
+        std::visit([](const auto* image) { return image == nullptr; },
+                   pr.payload)) {
+      const auto current = pr.owner->pixel_region_state(pr.producer_rect);
+      if (current.mode == PixelRegionMode::Persistent &&
+          !current.content_dirty &&
+          current.content_revision == pr.content_revision) {
+        if (state.encoded) {
+          const auto* image = pr.owner->draw_encoded_pixels(pr.producer_rect);
+          if (image != nullptr && image->pixels == state.extent &&
+              image->format == state.format &&
+              detail::validate_payload(*image, *m_driver, m_driver->name(),
+                                       "ScrollView pixel region"))
+            pr.payload = image;
+        } else {
+          const auto preferred =
+              m_driver->preferred_pixel_extent(pr.producer_rect);
+          const auto* image =
+              pr.owner->draw_pixels(pr.producer_rect, preferred);
+          if (image != nullptr &&
+              Extent{image->width(), image->height()} == state.extent) {
+            pr.payload = image;
+            pr.preferred_extent = preferred;
+          }
+        }
+      }
+    }
+
     const auto* raw = std::get_if<const Image*>(&pr.payload);
     const auto* encoded = std::get_if<const EncodedImage*>(&pr.payload);
+    const auto preferred_extent = raw != nullptr && *raw != nullptr
+                                      ? std::optional{pr.preferred_extent}
+                                      : std::nullopt;
+    const bool preference_changed =
+        preferred_extent && *preferred_extent != state.preferred_extent;
     const bool has_payload = (raw != nullptr && *raw != nullptr) ||
                              (encoded != nullptr && *encoded != nullptr);
     const bool next_encoded = has_payload ? encoded != nullptr : state.encoded;
@@ -2833,30 +3588,54 @@ auto App::flush_pixel_regions() -> void {
          (next_encoded && state.format != next_format));
 
     if (m_driver->max_pinned_images() == 0) {
-      const bool placement_changed = !state.visible || state.rect != pr.rect ||
-                                     state.placement != pr.placement ||
-                                     m_pixel_force_repaint;
-      const bool submit_content = !state.content_ready || pr.content_dirty ||
-                                  state.recreate || identity_changed;
-      if (submit_content || placement_changed) {
-        // collect_pixel_regions asks for the image when either predicate can
-        // reach here; keep the guard defensive because a null borrowed view is
-        // a fallback request, never permission to dereference it.
-        if (!has_payload) continue;
-        std::expected<void, ErrorEvent> drawn;
-        if (raw != nullptr) {
-          drawn = m_driver->draw_image(pr.rect, **raw, pr.placement);
-        } else {
-          drawn = m_driver->draw_image(pr.rect, **encoded, pr.placement);
-        }
-        if (!drawn) {
-          m_input.push_error(std::move(drawn.error()));
+      // Pair known full invalidation with the payload borrowed at collection.
+      // A grid change discovered after collection can still need a late repair.
+      const bool placement_changed =
+          !state.visible || state.destination != pr.destination ||
+          state.placement != pr.placement || m_pixel_force_repaint ||
+          (track_ansi && !same_grid && has_payload);
+      const bool submit_content =
+          !state.content_ready || pr.content_dirty || state.recreate ||
+          identity_changed ||
+          (track_ansi && state.ansi_content_revision != pr.content_revision);
+      const auto raw_hash = preferred_extent
+                                ? std::optional{detail::payload_hash(
+                                      std::as_bytes((*raw)->pixels()),
+                                      next_extent, ImageFormat::Rgba32)}
+                                : std::nullopt;
+      const bool refresh_raster =
+          preference_changed && raw_hash != state.ansi_raw_hash;
+      if (submit_content || placement_changed || refresh_raster) {
+        // A null borrowed view is a fallback request, even when a previously
+        // clean declaration acquired a new mapping at submission.
+        if (!has_payload) {
+          if (pr.viewport) {
+            state.pending_ansi_retirement = true;
+            report_refusal(
+                {Severity::Warning, "app",
+                 "ScrollView pixel region: missing placement payload"});
+          }
           continue;
         }
-        state.pending_visible = true;
-        state.pending_rect = pr.rect;
-        state.pending_placement = pr.placement;
-        state.touched_wire = true;
+        std::expected<void, ErrorEvent> drawn;
+        if (raw != nullptr) {
+          drawn = m_driver->draw_image(pr.destination, **raw, pr.placement);
+        } else {
+          drawn = m_driver->draw_image(pr.destination, **encoded, pr.placement);
+        }
+        if (!drawn) {
+          if (track_ansi || !pr.prior_ansi_raster.empty())
+            state.pending_ansi_retirement = true;
+          report_refusal(std::move(drawn.error()));
+          continue;
+        }
+        pr.ansi_emitted = track_ansi;
+        state.pending_ansi_raw_hash = raw_hash;
+        // ANSI viewport placement is projected until the sink accepts it.
+        // On refusal the next frame already forces a raster repaint. Keep
+        // accepted visibility and leave clean content out of the retry ack.
+        if (!track_ansi && (!pr.viewport || !ansi_raster))
+          state.touched_wire = true;
         if (submit_content) {
           state.pending_content = true;
           state.pending_extent = next_extent;
@@ -2865,6 +3644,23 @@ auto App::flush_pixel_regions() -> void {
           state.pending_content_revision = pr.content_revision;
         }
       }
+      // The hash lets a new preference reuse the accepted raster when its
+      // bytes match. Commit the preference at the same boundary as a draw.
+      state.pending_preferred_extent = preferred_extent;
+      state.pending_visible = true;
+      state.pending_producer_rect = pr.producer_rect;
+      state.pending_destination = pr.destination;
+      state.pending_placement = pr.placement;
+      if (track_ansi) {
+        pr.ansi_writer =
+            pr.ansi_emitted ? ++m_next_ansi_writer : state.ansi_writer;
+        state.pending_ansi_writer = pr.ansi_writer;
+      }
+      // Both routes declare coverage. Only a successful draw transfers
+      // physical ownership. Exact can paint less than the blanked rect.
+      pr.coverage = ansi_raster ? pixel_coverage(pr.destination, pr.placement,
+                                                 next_extent, *m_driver)
+                                : pr.blanked.intersect(pr.destination);
       continue;
     }
 
@@ -2878,7 +3674,7 @@ auto App::flush_pixel_regions() -> void {
       // the explicit delete path before their identity changes.
       if (m_driver->pinned_image_status(state.pin).valid) {
         if (auto released = m_driver->unpin_image(state.pin); !released) {
-          m_input.push_error(std::move(released.error()));
+          report_refusal(std::move(released.error()));
           continue;
         }
       }
@@ -2893,7 +3689,12 @@ auto App::flush_pixel_regions() -> void {
     bool pending_terminal = false;
     std::uint64_t expected_revision = 0;
     if (!state.pin) {
-      if (!has_payload) continue;
+      if (!has_payload) {
+        if (pr.viewport)
+          report_refusal({Severity::Warning, "app",
+                          "ScrollView pixel region: missing pin payload"});
+        continue;
+      }
       std::expected<PinnedImage, ErrorEvent> pinned;
       if (raw != nullptr) {
         pinned = m_driver->pin_image(**raw);
@@ -2901,7 +3702,7 @@ auto App::flush_pixel_regions() -> void {
         pinned = m_driver->pin_image(**encoded);
       }
       if (!pinned) {
-        m_input.push_error(std::move(pinned.error()));
+        report_refusal(std::move(pinned.error()));
         continue;
       }
       state.pin = *pinned;
@@ -2910,8 +3711,10 @@ auto App::flush_pixel_regions() -> void {
       pending_terminal = status.update_pending;
       expected_revision =
           status.content_revision + (status.update_pending ? 1u : 0u);
-    } else if (submit_content && has_payload && !state.recreate &&
-               !identity_changed) {
+    } else if ((submit_content || preference_changed) && has_payload &&
+               !state.recreate && !identity_changed) {
+      // The preferred extent can change the raster without changing its
+      // actual extent or producer revision. The driver deduplicates edits.
       const auto prior = m_driver->pinned_image_status(state.pin);
       std::expected<void, ErrorEvent> replaced;
       if (raw != nullptr) {
@@ -2920,7 +3723,7 @@ auto App::flush_pixel_regions() -> void {
         replaced = m_driver->replace_pinned(state.pin, **encoded);
       }
       if (!replaced) {
-        m_input.push_error(std::move(replaced.error()));
+        report_refusal(std::move(replaced.error()));
         content_ok = false;
       } else {
         state.touched_wire = true;
@@ -2931,14 +3734,15 @@ auto App::flush_pixel_regions() -> void {
       }
     }
     if (!content_ok) {
-      // Preserve the last accepted frame when replacement was refused. The
-      // producer stays dirty, but the existing placement need not turn into a
-      // hole while it waits for a retry.
-      if (state.visible && state.rect == pr.rect &&
+      // Keep the last accepted placement visible while the producer's content
+      // or preference is still eligible for a retry.
+      if (state.visible && state.destination == pr.destination &&
           state.placement == pr.placement) {
-        if (auto kept =
-                m_driver->retain_pinned(pr.rect, state.pin, pr.placement);
-            !kept) {
+        if (auto kept = m_driver->retain_pinned(pr.destination, state.pin,
+                                                pr.placement);
+            kept) {
+          pr.coverage = pr.blanked.intersect(pr.destination);
+        } else if (!pr.viewport) {
           m_input.push_error(std::move(kept.error()));
         }
       }
@@ -2949,6 +3753,7 @@ auto App::flush_pixel_regions() -> void {
     if (!status.content_ready) {
       state.pending_content = submit_content;
       state.pending_extent = next_extent;
+      state.pending_preferred_extent = preferred_extent;
       state.pending_encoded = next_encoded;
       state.pending_format = next_format;
       state.pending_terminal = pending_terminal || status.update_pending;
@@ -2956,15 +3761,16 @@ auto App::flush_pixel_regions() -> void {
                                             ? expected_revision
                                             : status.content_revision + 1;
       state.pending_content_revision = pr.content_revision;
-      state.pending_rect = pr.rect;
+      state.pending_producer_rect = pr.producer_rect;
+      state.pending_destination = pr.destination;
       state.pending_visible = false;
       continue;
     }
 
-    const bool placement_changed = !state.visible || state.rect != pr.rect ||
-                                   state.placement != pr.placement ||
-                                   m_pixel_force_repaint || state.recreate ||
-                                   identity_changed;
+    const bool placement_changed =
+        !state.visible || state.destination != pr.destination ||
+        state.placement != pr.placement || m_pixel_force_repaint ||
+        state.recreate || identity_changed;
     // retain_pinned is a non-pure compatibility hook: Kitty's override is a
     // no-wire clock refresh, while an older driver inherits the honest
     // draw_pinned fallback and may append placement bytes. Treat either route
@@ -2972,22 +3778,25 @@ auto App::flush_pixel_regions() -> void {
     state.touched_wire = true;
     auto placed =
         placement_changed
-            ? m_driver->draw_pinned(pr.rect, state.pin, pr.placement)
-            : m_driver->retain_pinned(pr.rect, state.pin, pr.placement);
+            ? m_driver->draw_pinned(pr.destination, state.pin, pr.placement)
+            : m_driver->retain_pinned(pr.destination, state.pin, pr.placement);
     if (!placed) {
-      m_input.push_error(std::move(placed.error()));
+      report_refusal(std::move(placed.error()));
       continue;
     }
+    pr.coverage = pr.blanked.intersect(pr.destination);
+    state.pending_preferred_extent = preferred_extent;
     state.pending_visible = true;
-    state.pending_rect = pr.rect;
+    state.pending_producer_rect = pr.producer_rect;
+    state.pending_destination = pr.destination;
     state.pending_placement = pr.placement;
+    state.pending_terminal = pending_terminal;
+    state.pending_expected_revision = expected_revision;
     if (submit_content) {
       state.pending_content = true;
       state.pending_extent = next_extent;
       state.pending_encoded = next_encoded;
       state.pending_format = next_format;
-      state.pending_terminal = pending_terminal;
-      state.pending_expected_revision = expected_revision;
       state.pending_content_revision = pr.content_revision;
     }
   }
@@ -3011,6 +3820,28 @@ auto App::flush_pixel_regions() -> void {
   }
   retire_pending();
 
+  if (track_ansi) {
+    reconcile_ansi_rasters(ansi_cells, physical);
+    reconcile_ansi_text(ansi_cells, physical);
+    restore_ansi_screen(ansi_cells);
+  } else {
+    repair_refused_pixel_regions();
+    const auto covered_at = [&](int x, int y) {
+      return std::ranges::any_of(
+          m_pixel_regions,
+          [x, y](const PixelRegion& pr) { return pr.coverage.contains(x, y); });
+    };
+    for (const auto& saved : skipped_cells) {
+      if (saved.before_diff || screen.at(saved.x, saved.y) != saved.cell)
+        continue;
+      if (!covered_at(saved.x, saved.y) &&
+          (saved.width != 2 || !covered_at(saved.x + 1, saved.y)))
+        paint_cell(saved);
+    }
+  }
+  restore_backdrop(
+      *m_screen); // leave the application's own cells for on_pixels
+
   std::erase_if(
       m_pixel_placement_fallbacks,
       [](const PixelPlacementFallback& fallback) { return !fallback.seen; });
@@ -3032,7 +3863,363 @@ auto App::flush_pixel_regions() -> void {
   // window at all and is untouched at one write per frame.
 }
 
+auto App::repaint_ansi_runs(const PixelRegion& region,
+                            std::span<const Rect> runs, Extent extent,
+                            bool encoded, std::size_t& completed)
+    -> std::expected<void, ErrorEvent> {
+  // Re-borrow only a live, unchanged producer selected for repair. The
+  // accepted image and its acknowledgement remain valid.
+  const auto state = region.owner->pixel_region_state(region.producer_rect);
+  const auto unavailable = [&] {
+    if (region.viewport) return std::unexpected{ansi_repair_unavailable()};
+    return std::unexpected{ErrorEvent{
+        Severity::Warning, "app", "pixel region: ANSI repair payload changed"}};
+  };
+  if (state.mode != PixelRegionMode::Persistent || state.content_dirty ||
+      state.content_revision != region.content_revision)
+    return unavailable();
+
+  std::span<const std::byte> rgba;
+  if (encoded) {
+    const auto* image = std::get<const EncodedImage*>(region.payload);
+    if (image == nullptr)
+      image = region.owner->draw_encoded_pixels(region.producer_rect);
+    if (image == nullptr || image->pixels != extent ||
+        image->format != ImageFormat::Rgba32)
+      return unavailable();
+    if (auto valid = detail::validate_encoded(*image, region.destination,
+                                              *m_driver, m_driver->name());
+        !valid)
+      return valid;
+    rgba = image->bytes;
+  } else {
+    const auto* image = std::get<const Image*>(region.payload);
+    if (image == nullptr) {
+      const auto preferred =
+          m_driver->preferred_pixel_extent(region.producer_rect);
+      image = region.owner->draw_pixels(region.producer_rect, preferred);
+    }
+    if (image == nullptr || Extent{image->width(), image->height()} != extent)
+      return unavailable();
+    rgba = std::as_bytes(image->pixels());
+  }
+
+  // Sample in the original destination's coordinate system. Passing an exact
+  // tile to the driver preserves Stretch sampling, the odd final Exact row,
+  // and the colors of neighboring writers without spelling any raster glyphs.
+  const bool exact = region.placement.fit == PlacementFit::Exact;
+  const auto dst = m_driver->preferred_pixel_extent(region.destination);
+  const auto sample = [exact](int i, int source, int destination) {
+    return exact ? i : detail::sample_index(i, source, destination);
+  };
+  for (const Rect run : runs) {
+    const int row = (run.y - region.destination.y) * 2;
+    const int rows = exact ? std::min(2, extent.h - row) : 2;
+    std::vector<Pixel> tile;
+    tile.reserve(static_cast<std::size_t>(run.w) *
+                 static_cast<std::size_t>(rows));
+    for (int y = row; y < row + rows; ++y) {
+      for (int x = run.x; x < run.x + run.w; ++x) {
+        tile.push_back(detail::rgba_at(
+            rgba, extent, sample(x - region.destination.x, extent.w, dst.w),
+            sample(y, extent.h, dst.h)));
+      }
+    }
+    if (auto drawn = m_driver->draw_image(
+            run, Image{run.w, rows, std::move(tile)}, PlacementFit::Exact);
+        !drawn)
+      return drawn;
+    ++completed;
+  }
+  return {};
+}
+
+auto App::ansi_text_cell(const Cell& cell, std::string_view text)
+    -> AnsiTextCell {
+  if (cell.blank()) text = " ";
+  constexpr std::string_view continuation{"\0", 1};
+  const int companion = text == continuation               ? -1
+                        : detail::display_width(text) == 2 ? 1
+                                                           : 0;
+  return {cell.fg, cell.bg, cell.attrs, std::string{text}, companion};
+}
+
+auto App::prepare_ansi_display(Rect physical, bool same_grid) const
+    -> AnsiCellProjections {
+  AnsiCellProjections cells;
+  const Screen& screen = *m_screen;
+  const auto& previous = m_renderer->last_presented();
+  const auto include = [&](int x, int y) {
+    // A write to either half can damage the neighboring half of a wide
+    // glyph, even when that neighbor lies outside the image footprint.
+    if (x > 0) cells.try_emplace({y, x - 1});
+    if (x + 1 < physical.w) cells.try_emplace({y, x + 1});
+    return cells.try_emplace({y, x}).first;
+  };
+
+  for (const auto& [position, accepted] : m_ansi_cells) {
+    const auto [y, x] = position;
+    if (physical.contains(x, y)) include(x, y);
+  }
+  for (std::size_t i = 0; i < m_pixel_regions.size(); ++i) {
+    const auto& region = m_pixel_regions[i];
+    const Rect bounds = region.blanked.intersect(physical);
+    for (int y = bounds.y; y < bounds.y + bounds.h; ++y) {
+      for (int x = bounds.x; x < bounds.x + bounds.w; ++x) {
+        auto& projection = include(x, y)->second;
+        const auto& saved = region.authored_cell_at(x, y);
+        if (saved.cell == Cell{} || screen.at(x, y) != Cell{}) continue;
+        const auto cutoff = screen.scroll_view_cell_cutoff(x, y);
+        if (i < cutoff.first_region) continue;
+        projection.authored =
+            ansi_text_cell(saved.cell, cutoff.saved_text(i, saved.text));
+        projection.saved_region = i;
+      }
+    }
+  }
+  for (auto& [position, projection] : cells) {
+    const auto [y, x] = position;
+    if (!projection.authored)
+      projection.authored =
+          ansi_text_cell(screen.at(x, y), screen.text_at(x, y));
+    if (const auto accepted = m_ansi_cells.find(position);
+        accepted != m_ansi_cells.end()) {
+      projection.actual = accepted->second;
+    } else if (same_grid) {
+      const auto index =
+          static_cast<std::size_t>(y) * static_cast<std::size_t>(physical.w) +
+          static_cast<std::size_t>(x);
+      const Cell& shadow = previous[index];
+      auto text = ansi_text_cell(shadow, screen.cell_text(shadow));
+      if (text.text.empty() && x + 1 < physical.w &&
+          screen.cell_text(previous[index + 1]) == std::string_view("\0", 1))
+        text.companion = 1;
+      projection.actual.text = std::move(text);
+    }
+  }
+  return cells;
+}
+
+auto App::damage_ansi_span(AnsiCellProjections& cells, int x, int y, int width)
+    -> void {
+  const auto clear_companion = [&](int column, int offset) {
+    const auto other = cells.find({y, column});
+    if (other != cells.end() && other->second.actual.text &&
+        other->second.actual.text->companion == offset)
+      other->second.actual = {};
+  };
+  clear_companion(x - 1, 1);
+  clear_companion(x + width, -1);
+}
+
+auto App::project_ansi_text(AnsiCellProjections& cells, int x, int y,
+                            const AnsiTextCell& text) -> void {
+  const bool wide = text.companion == 1;
+  damage_ansi_span(cells, x, y, wide ? 2 : 1);
+  if (const auto lead = cells.find({y, x}); lead != cells.end())
+    lead->second.actual = {.text = text};
+  if (wide) {
+    if (const auto tail = cells.find({y, x + 1}); tail != cells.end())
+      tail->second.actual = {.text = AnsiTextCell{text.fg, text.bg, text.attrs,
+                                                  std::string(1, '\0'), -1}};
+  }
+}
+
+auto App::project_ansi_raster(AnsiCellProjections& cells, Rect coverage,
+                              std::uint64_t writer, bool ordinary_primary)
+    -> void {
+  for (int y = coverage.y; y < coverage.y + coverage.h; ++y) {
+    damage_ansi_span(cells, coverage.x, y, coverage.w);
+    for (auto cell = cells.lower_bound({y, coverage.x});
+         cell != cells.end() && cell->first.first == y &&
+         cell->first.second < coverage.x + coverage.w;
+         ++cell)
+      cell->second.actual = {.writer = writer,
+                             .ordinary_primary = ordinary_primary};
+  }
+}
+
+auto App::reconcile_ansi_rasters(AnsiCellProjections& cells, Rect physical)
+    -> void {
+  std::map<std::uint64_t, Rect> ordinary_writers;
+  for (const auto& region : m_pixel_regions) {
+    const auto coverage = region.coverage.intersect(physical);
+    if (coverage.empty()) continue;
+    const bool ordinary =
+        !region.viewport && region.mode == PixelRegionMode::Persistent;
+    if (region.ansi_emitted)
+      project_ansi_raster(cells, coverage, region.ansi_writer,
+                          ordinary && !m_pixel_force_repaint);
+    if (region.ansi_writer != 0 && ordinary)
+      ordinary_writers.emplace(region.ansi_writer, coverage);
+  }
+
+  // Later successful coverage wins. A missing cell of a clean image can
+  // be replayed without re-acknowledging its content. Failed runs remain
+  // unclaimed so an eligible lower image can cover them.
+  for (const auto& region : m_pixel_regions | std::views::reverse) {
+    if (region.ansi_writer == 0) continue;
+    const auto retained = std::ranges::find_if(
+        m_persistent_pixels, [&](const PersistentPixelRegion& candidate) {
+          return candidate.pending_ansi_writer == region.ansi_writer;
+        });
+    const Rect coverage = region.coverage.intersect(physical);
+    const bool reuse_writer =
+        retained != m_persistent_pixels.end() && !region.ansi_emitted;
+    const bool track_recovery = reuse_writer && !region.viewport &&
+                                region.mode == PixelRegionMode::Persistent;
+    std::set<AnsiCell>* recovery = nullptr;
+    if (reuse_writer && !retained->ansi_recovery_cells.empty()) {
+      // Stage clipping even when there is no visible run to repaint.
+      recovery = &retained->pending_ansi_recovery_cells.emplace(
+          retained->ansi_recovery_cells);
+      std::erase_if(*recovery, [&](AnsiCell cell) {
+        return !coverage.contains(cell.second, cell.first);
+      });
+    }
+    std::vector<Rect> runs;
+    for (int y = coverage.y; y < coverage.y + coverage.h; ++y) {
+      for (auto it = cells.lower_bound({y, coverage.x});
+           it != cells.end() && it->first.first == y &&
+           it->first.second < coverage.x + coverage.w;
+           ++it) {
+        const auto x = it->first.second;
+        auto& cell = it->second;
+        if (cell.covered) continue;
+        if (cell.actual.writer == region.ansi_writer) {
+          cell.covered = true;
+          continue;
+        }
+        // An ordinary draw may cover a clean region. If its earlier repair
+        // failed, the new draw leaves that region's recovery pending.
+        if (track_recovery && cell.actual.ordinary_primary &&
+            !m_pixel_force_repaint &&
+            !retained->ansi_recovery_cells.contains(it->first)) {
+          const auto writer = ordinary_writers.find(cell.actual.writer);
+          if (writer != ordinary_writers.end() && writer->second.contains(x, y))
+            continue;
+        }
+        if (!runs.empty() && runs.back().y == y &&
+            runs.back().x + runs.back().w == x) {
+          ++runs.back().w;
+        } else {
+          runs.push_back({x, y, 1, 1});
+        }
+      }
+    }
+    if (runs.empty() || retained == m_persistent_pixels.end()) continue;
+    std::size_t completed = 0;
+    if (auto painted = repaint_ansi_runs(region, runs, retained->extent,
+                                         retained->encoded, completed);
+        !painted) {
+      report_pixel_fallback(
+          region.owner, region.ordinal,
+          {.reason = PixelFallbackSignature::Reason::SubmissionRefused},
+          std::move(painted.error()));
+    }
+
+    if (track_recovery && completed < runs.size() && recovery == nullptr)
+      recovery = &retained->pending_ansi_recovery_cells.emplace();
+    if (recovery != nullptr) {
+      // A completed run repairs this writer through either collection path.
+      for (std::size_t i = 0; i < runs.size(); ++i) {
+        const Rect run = runs[i];
+        for (int x = run.x; x < run.x + run.w; ++x) {
+          if (i < completed)
+            recovery->erase({run.y, x});
+          else if (track_recovery)
+            recovery->emplace(run.y, x);
+        }
+      }
+    }
+    for (const Rect run : std::span{runs}.first(completed)) {
+      project_ansi_raster(cells, run, region.ansi_writer);
+      for (int x = run.x; x < run.x + run.w; ++x)
+        cells.at({run.y, x}).covered = true;
+    }
+  }
+}
+
+auto App::reconcile_ansi_text(AnsiCellProjections& cells, Rect physical)
+    -> void {
+  const Screen& screen = *m_screen;
+  const auto screen_text = [&](int x, int y) {
+    return ansi_text_cell(screen.at(x, y), screen.text_at(x, y));
+  };
+
+  for (auto& [position, projection] : cells) {
+    if (projection.covered) continue;
+    const auto [y, x] = position;
+    auto desired = *projection.authored;
+    auto peer = cells.end();
+    if (desired.companion != 0) {
+      const int column = x + desired.companion;
+      peer = cells.find({y, column});
+      const bool paired =
+          physical.contains(column, y) &&
+          (peer == cells.end()
+               ? screen_text(column, y).companion == -desired.companion
+               : !peer->second.covered &&
+                     peer->second.authored->companion == -desired.companion);
+      if (paired && desired.companion < 0) continue; // emitted by the lead
+      if (!paired) {
+        desired.text = " ";
+        desired.companion = 0;
+      }
+    }
+    if (desired.text.empty()) desired.text = " ";
+    bool tail_matches = true;
+    if (desired.companion == 1 && peer != cells.end()) {
+      const AnsiTextCell tail{desired.fg, desired.bg, desired.attrs,
+                              std::string(1, '\0'), -1};
+      tail_matches = peer->second.actual.text == tail;
+    }
+    if (projection.actual.text == desired && tail_matches) continue;
+    m_renderer->emit_cell(x, y, desired.text, desired.fg, desired.bg,
+                          desired.attrs);
+    project_ansi_text(cells, x, y, desired);
+  }
+
+  for (auto& [position, projection] : cells) {
+    const auto [y, x] = position;
+    if (projection.actual.text != screen_text(x, y))
+      m_pending_ansi_cells.emplace(position, std::move(projection.actual));
+  }
+}
+
+auto App::restore_ansi_screen(const AnsiCellProjections& cells) -> void {
+  // The pending display differences already refer to the pre-image shadow.
+  // Restore the logical cells even when the terminal needed no text writes.
+  const Screen& screen = *m_screen;
+  for (const auto& [position, projection] : cells) {
+    if (projection.covered || !projection.saved_region) continue;
+    const auto [y, x] = position;
+    if (screen.at(x, y) != Cell{}) continue;
+
+    // Restore a wide cell only when both halves can appear. An authored
+    // companion can already be live if the speculative clear hit one half.
+    const int companion = projection.authored->companion;
+    if (companion != 0) {
+      const auto peer = cells.find({y, x + companion});
+      if (peer == cells.end() || peer->second.covered ||
+          peer->second.authored->companion != -companion)
+        continue;
+    }
+
+    const auto& saved =
+        m_pixel_regions[*projection.saved_region].authored_cell_at(x, y);
+    // Use the same resize padding as the wire projection. A blank Cell uses
+    // an empty grapheme in Screen and a literal space on the wire.
+    const auto text = saved.cell.blank()
+                          ? std::string_view{}
+                          : std::string_view{projection.authored->text};
+    m_screen->restore_cell(x, y, saved.cell, text);
+  }
+}
+
 auto App::finish_pixel_frame(bool output_accepted) -> void {
+  if (output_accepted) m_ansi_cells.swap(m_pending_ansi_cells);
+  m_pending_ansi_cells.clear();
   if (output_accepted)
     std::erase_if(m_retiring_pixels,
                   [](const RetiringPixelImage& image) { return image.queued; });
@@ -3044,6 +4231,15 @@ auto App::finish_pixel_frame(bool output_accepted) -> void {
   const bool image_wire =
       emitted.image_transmit != 0 || emitted.image_edit != 0;
   for (auto& state : m_persistent_pixels) {
+    const bool retires_placement =
+        std::exchange(state.pending_ansi_retirement, false);
+    const auto ansi_writer = std::exchange(state.pending_ansi_writer, 0);
+    auto recovery =
+        std::exchange(state.pending_ansi_recovery_cells, std::nullopt);
+    const auto preferred_extent =
+        std::exchange(state.pending_preferred_extent, std::nullopt);
+    const auto ansi_raw_hash =
+        std::exchange(state.pending_ansi_raw_hash, std::nullopt);
     if (!output_accepted) {
       if (state.frame_start) {
         // The driver restored its committed roots. Restore App's ownership
@@ -3056,6 +4252,11 @@ auto App::finish_pixel_frame(bool output_accepted) -> void {
         // Unicode-placeholder placement must repaint that repaired grid;
         // Classic draw suppresses the unchanged placement without payload.
         state.visible = false;
+      } else if (retires_placement && state.pin &&
+                 m_driver->supports_pinned_image_rollback()) {
+        // A canceled placement has no draw checkpoint. Its committed root
+        // survives refusal, but the repaired cell grid still needs its markers.
+        state.visible = false;
       } else {
         // A legacy driver may retain projected hashes after refusal or append
         // placement bytes from retain_pinned. Preserve its conservative retry
@@ -3064,7 +4265,7 @@ auto App::finish_pixel_frame(bool output_accepted) -> void {
             state.touched_wire &&
             (m_driver->max_pinned_images() == 0 || image_wire);
         if (refused_region_wire) {
-          state.visible = false;
+          if (!retires_placement) state.visible = false;
           state.recreate = true;
         }
       }
@@ -3078,25 +4279,45 @@ auto App::finish_pixel_frame(bool output_accepted) -> void {
 
     if (state.pending_visible) {
       state.visible = true;
-      state.rect = state.pending_rect;
+      if (ansi_writer != 0) {
+        if (ansi_writer != state.ansi_writer)
+          state.ansi_recovery_cells.clear();
+        else if (recovery)
+          state.ansi_recovery_cells = std::move(*recovery);
+        state.ansi_writer = ansi_writer;
+      }
+      state.producer_rect = state.pending_producer_rect;
+      state.destination = state.pending_destination;
       state.placement = state.pending_placement;
+    } else if (retires_placement) {
+      state.visible = false;
+      state.ansi_recovery_cells.clear();
+    }
+    if (ansi_raw_hash) state.ansi_raw_hash = *ansi_raw_hash;
+    if (state.pending_terminal) {
+      state.awaiting_terminal = true;
+      state.expected_revision = state.pending_expected_revision;
+      state.acknowledgement_rect = state.pending_producer_rect;
+      state.acknowledgement_content_revision =
+          state.pending_content ? std::optional{state.pending_content_revision}
+                                : std::nullopt;
+      state.acknowledgement_preferred_extent = preferred_extent;
+    } else if (preferred_extent) {
+      state.preferred_extent = *preferred_extent;
     }
     if (state.pending_content) {
+      if (ansi_writer != 0)
+        state.ansi_content_revision = state.pending_content_revision;
       state.extent = state.pending_extent;
       state.encoded = state.pending_encoded;
       state.format = state.pending_format;
       state.recreate = false;
-      if (state.pending_terminal) {
-        state.awaiting_terminal = true;
-        state.expected_revision = state.pending_expected_revision;
-        state.acknowledgement_rect = state.pending_rect;
-        state.acknowledgement_content_revision = state.pending_content_revision;
-      } else {
+      if (!state.pending_terminal) {
         state.content_ready = true;
         // The key may be stale only after an unseen region was erased, and
         // those entries are removed before this walk. Seen owners remain alive
         // for the complete on_render -> flush -> acknowledgement window.
-        state.owner->pixel_region_submitted(state.pending_rect,
+        state.owner->pixel_region_submitted(state.pending_producer_rect,
                                             state.pending_content_revision);
       }
     }

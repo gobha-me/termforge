@@ -57,7 +57,7 @@ instruction instead of opening an invisible form, and shrinking an open form
 cancels it without committing a draft. Help remains scrollable below that floor.
 Below 32 columns the wizard uses `<` (Back), `>` (Next), `OK` (Submit) and
 `Esc` (Cancel) so all three final-page buttons fit; wider grids keep full labels.
-There is no attempt to invent a generic ScrollView or pixel clipper.
+See the separate [ScrollView example](scroll-view.md) for an enforced child clip.
 
 ## Real results and honest demonstrations
 

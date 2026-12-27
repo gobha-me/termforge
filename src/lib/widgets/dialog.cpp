@@ -7,6 +7,7 @@
 #include "detail/width.hpp"
 #include "detail/wrap.hpp"
 #include "termforge/widgets/detail/callback.hpp"
+#include "termforge/widgets/scroll_view.hpp"
 #include "termforge/widgets/select.hpp"
 
 namespace termforge {
@@ -300,6 +301,13 @@ auto Dialog::on_event(const Event& ev) -> bool {
       if ((*it)->hit_test(m->x, m->y)) {
         (*it)->on_event(ev);
         return true;
+      }
+      if (wheel) {
+        const auto* view = dynamic_cast<const ScrollView*>(*it);
+        if (view && view->accepts_viewport_wheel(*m)) {
+          (*it)->on_event(ev);
+          return true;
+        }
       }
     }
     // A press on the dialog's own chrome (title bar, border, empty padding)

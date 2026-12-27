@@ -5,6 +5,7 @@
 #include <variant>
 
 #include "termforge/widgets/detail/callback.hpp"
+#include "termforge/widgets/scroll_view.hpp"
 #include "termforge/widgets/theme.hpp"
 
 namespace termforge {
@@ -160,7 +161,11 @@ auto Notebook::on_event(const Event& event) -> bool {
       }
       return m_tabs.on_event(event);
     }
-    if (!visible || !page->hit_test_tree(mouse->x, mouse->y)) return false;
+    if (!visible) return false;
+    if (!page->hit_test_tree(mouse->x, mouse->y)) {
+      const auto* view = dynamic_cast<const ScrollView*>(page);
+      if (!view || !view->accepts_viewport_wheel(*mouse)) return false;
+    }
     if (mouse->pressed) {
       m_content_focus = true;
       sync_focus();

@@ -26,6 +26,7 @@ set(EXAMPLES
   slider
   numeric_settings
   scrollbar
+  scroll_view
   split_pane
 )
 
