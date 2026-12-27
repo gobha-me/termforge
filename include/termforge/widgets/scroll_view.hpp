@@ -98,7 +98,8 @@ class ScrollView final : public Widget {
   auto cancel_capture() -> void;
   auto on_theme_changed() -> void override;
 
-  [[nodiscard]] auto accepts_viewport_wheel(const MouseEvent& mouse) const -> bool;
+  [[nodiscard]] auto accepts_viewport_wheel(const MouseEvent& mouse) const
+      -> bool;
   [[nodiscard]] static auto is_vertical_wheel(const MouseEvent& mouse) noexcept
       -> bool;
   [[nodiscard]] auto child_at(int x, int y, bool vertical_wheel = false) const

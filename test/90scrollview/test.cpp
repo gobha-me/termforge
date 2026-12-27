@@ -1556,18 +1556,13 @@ class FeedbackLeaf final : public Widget {
     const auto* mouse = std::get_if<MouseEvent>(&event);
     if (!mouse) return false;
     switch (mouse->action()) {
-    case MouseAction::Press:
-      ++presses;
-      feedback = true;
-      return true;
-    case MouseAction::Drag:
-      ++drags;
-      return true;
-    case MouseAction::Release:
-      ++releases;
-      return true;
-    default:
-      return false;
+      case MouseAction::Press:
+        ++presses;
+        feedback = true;
+        return true;
+      case MouseAction::Drag: ++drags; return true;
+      case MouseAction::Release: ++releases; return true;
+      default: return false;
     }
   }
 
@@ -1598,7 +1593,8 @@ TEST_CASE("First hidden placement retires an independently drawn ScrollView",
   REQUIRE(leaf.feedback);
 
   int releases = 0;
-  SECTION("Outstanding capture") {}
+  SECTION("Outstanding capture") {
+  }
   SECTION("Completed press with transient feedback") {
     REQUIRE(inner.on_event(pointer(0, 0, MouseAction::Release)));
     REQUIRE_FALSE(inner.capturing());
@@ -1663,7 +1659,8 @@ TEST_CASE("First visible placement preserves selection and ends old capture",
   REQUIRE(selected.focused());
 
   int releases = 0;
-  SECTION("Outstanding capture") {}
+  SECTION("Outstanding capture") {
+  }
   SECTION("Completed press") {
     REQUIRE(inner.on_event(pointer(1, 0, MouseAction::Release)));
     REQUIRE_FALSE(inner.capturing());
@@ -1825,14 +1822,16 @@ TEST_CASE("Hidden ScrollView retirement follows late descendant attachment",
     bool descendant_first;
     bool previously_hidden;
   };
-  constexpr std::array orders{Order{"descendant first", true, false},
-                              Order{"ancestor first", false, false},
-                              Order{"deeper ancestor already hidden", false, true}};
+  constexpr std::array orders{
+      Order{"descendant first", true, false},
+      Order{"ancestor first", false, false},
+      Order{"deeper ancestor already hidden", false, true}};
   for (const auto& order : orders) {
     for (const bool complete : {false, true}) {
       for (const bool remove : {false, true}) {
-        DYNAMIC_SECTION(order.name << ", " << (complete ? "completed" : "active")
-                              << ", " << (remove ? "remove" : "reveal")) {
+        DYNAMIC_SECTION(order.name
+                        << ", " << (complete ? "completed" : "active") << ", "
+                        << (remove ? "remove" : "reveal")) {
           FeedbackLeaf leaf, sibling, never_visible;
           ScrollView inner, middle, branch, outer;
           Screen screen{1, 1};
@@ -1989,7 +1988,9 @@ TEST_CASE("A nested wheel redraws through the outer dirty hint",
   constexpr Rect viewport{0, 0, 1, 1};
   REQUIRE(one(inner, leaf, {0, 0, 1, 4}));
   outer.set_geometry(viewport);
-  SECTION("One forwarding view") { REQUIRE(one(outer, inner, viewport)); }
+  SECTION("One forwarding view") {
+    REQUIRE(one(outer, inner, viewport));
+  }
   SECTION("Two forwarding views") {
     REQUIRE(one(middle, inner, viewport));
     REQUIRE(one(outer, middle, viewport));
@@ -2418,7 +2419,9 @@ TEST_CASE("App wheel routing over a one-cell ScrollView gap",
   }
 
   constexpr MouseEvent down{.x = 1, .y = 1, .button = -1, .scroll_down = true};
-  SECTION("Direct delivery control") { REQUIRE(view.on_event(down)); }
+  SECTION("Direct delivery control") {
+    REQUIRE(view.on_event(down));
+  }
   SECTION("Proposed delivery through App over the empty cell") {
     CHECK(app.send_mouse(kWheelDown));
     CHECK(app.last_mouse.action() == MouseAction::Wheel);
@@ -2571,8 +2574,12 @@ TEST_CASE("Malformed wheel cannot claim an empty ScrollView cell",
   app.on_render(screen);
 
   MouseEvent mouse{.x = 1, .y = 1, .button = -1, .scroll_down = true};
-  SECTION("Press bit") { mouse.pressed = true; }
-  SECTION("Motion bit") { mouse.motion = true; }
+  SECTION("Press bit") {
+    mouse.pressed = true;
+  }
+  SECTION("Motion bit") {
+    mouse.motion = true;
+  }
   CHECK_FALSE(app.route(mouse));
   CHECK(app.view.offset() == 0);
   CHECK(child.events == 0);
@@ -2585,23 +2592,29 @@ TEST_CASE("A nested ScrollView gets wheel over its visible gap first",
   Screen screen{1, 1};
   outer.set_geometry({0, 0, 1, 1});
   REQUIRE(one(inner, child, {0, 3, 1, 1}));
-  REQUIRE(outer.set_items(std::array{ScrollViewItem{&inner, {0, 0, 1, 1}},
-                                    ScrollViewItem{&offscreen, {0, 6, 1, 1}}}));
+  REQUIRE(
+      outer.set_items(std::array{ScrollViewItem{&inner, {0, 0, 1, 1}},
+                                 ScrollViewItem{&offscreen, {0, 6, 1, 1}}}));
   outer.draw(screen);
   CHECK_FALSE(outer.hit_test(0, 0));
-  REQUIRE(outer.on_event(MouseEvent{.x = 0, .y = 0, .button = -1,
-                                    .scroll_down = true}));
+  REQUIRE(outer.on_event(
+      MouseEvent{.x = 0, .y = 0, .button = -1, .scroll_down = true}));
   CHECK(inner.offset() == 3);
   CHECK(outer.offset() == 0);
   CHECK(child.events == 0);
   CHECK(offscreen.events == 0);
 }
 
-TEST_CASE("ScrollView preserves earlier Kitty upload credit through a refused crop",
-          "[scrollview][pixels][opaque-credit]") {
+TEST_CASE(
+    "ScrollView preserves earlier Kitty upload credit through a refused crop",
+    "[scrollview][pixels][opaque-credit]") {
   bool early = false;
-  SECTION("Crop known at collection") { early = true; }
-  SECTION("Crop known at submission") { early = false; }
+  SECTION("Crop known at collection") {
+    early = true;
+  }
+  SECTION("Crop known at submission") {
+    early = false;
+  }
   CAPTURE(early);
 
   using Credit = std::pair<Rect, std::uint64_t>;
@@ -2679,7 +2692,8 @@ TEST_CASE("ScrollView preserves earlier Kitty upload credit through a refused cr
     }
 
     auto read_available(char* out, int max) -> int override {
-      const auto count = std::min(incoming.size(), static_cast<std::size_t>(max));
+      const auto count =
+          std::min(incoming.size(), static_cast<std::size_t>(max));
       incoming.copy(out, count);
       incoming.erase(0, count);
       return static_cast<int>(count);
@@ -2692,21 +2706,21 @@ TEST_CASE("ScrollView preserves earlier Kitty upload credit through a refused cr
       wire.assign(bytes.begin(), bytes.end());
       credits_at_write = producer.credits.size();
       if (renders == 2)
-        return std::unexpected(ErrorEvent{Severity::Warning, "sink", "refused"});
+        return std::unexpected(
+            ErrorEvent{Severity::Warning, "sink", "refused"});
       return {};
     }
   };
 
   // Valid 100 by 70 grayscale PNG from the delayed-OK fixture in pixels.cpp.
   constexpr std::array<unsigned char, 78> png{
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00,
-      0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x64,
-      0x00, 0x00, 0x00, 0x46, 0x01, 0x00, 0x00, 0x00, 0x00, 0x12,
-      0xfd, 0x0c, 0xc4, 0x00, 0x00, 0x00, 0x15, 0x49, 0x44, 0x41,
-      0x54, 0x78, 0x9c, 0x63, 0xf8, 0x8f, 0x0c, 0x18, 0x46, 0x79,
-      0xa3, 0xbc, 0x51, 0xde, 0x10, 0xe7, 0x01, 0x00, 0x67, 0xb1,
-      0x8a, 0xa0, 0xd8, 0xaf, 0x23, 0x82, 0x00, 0x00, 0x00, 0x00,
-      0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+      0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x64, 0x00, 0x00, 0x00, 0x46,
+      0x01, 0x00, 0x00, 0x00, 0x00, 0x12, 0xfd, 0x0c, 0xc4, 0x00, 0x00, 0x00,
+      0x15, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0x8f, 0x0c, 0x18,
+      0x46, 0x79, 0xa3, 0xbc, 0x51, 0xde, 0x10, 0xe7, 0x01, 0x00, 0x67, 0xb1,
+      0x8a, 0xa0, 0xd8, 0xaf, 0x23, 0x82, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+      0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
   };
   constexpr Rect original{0, 0, 2, 1};
   const auto payload = std::as_bytes(std::span{png});
@@ -2764,7 +2778,8 @@ TEST_CASE("ScrollView preserves earlier Kitty upload credit through a refused cr
     CHECK(tfsupport::transmit_chunks(commands).empty());
     CHECK(tfsupport::placements(app.wire).empty());
     const auto root_deletes = tfsupport::data_deletes_of(app.wire, id);
-    const auto placement_deletes = tfsupport::placement_deletes_of(app.wire, id);
+    const auto placement_deletes =
+        tfsupport::placement_deletes_of(app.wire, id);
     CAPTURE(id, root_deletes, placement_deletes);
     CHECK(tfsupport::cmds_of(app.wire, "d", "", id) == 0);
     CHECK(kitty.residency() == resident);
@@ -2777,13 +2792,19 @@ TEST_CASE("ScrollView preserves earlier Kitty upload credit through a refused cr
   CHECK(app.producer.borrows == 1);
 }
 
-TEST_CASE("ScrollView preserves a PixelSurface edit across a delayed indirect OK",
-          "[scrollview][pixels][indirect-stale]") {
+TEST_CASE(
+    "ScrollView preserves a PixelSurface edit across a delayed indirect OK",
+    "[scrollview][pixels][indirect-stale]") {
   bool edit = true;
   bool refuse_crop_write = false;
-  SECTION("Accept the crop after editing A to B") {}
-  SECTION("Accept the crop with A unchanged") { edit = false; }
-  SECTION("Refuse the crop after editing A to B") { refuse_crop_write = true; }
+  SECTION("Accept the crop after editing A to B") {
+  }
+  SECTION("Accept the crop with A unchanged") {
+    edit = false;
+  }
+  SECTION("Refuse the crop after editing A to B") {
+    refuse_crop_write = true;
+  }
   CAPTURE(edit, refuse_crop_write);
 
   using Payload = std::vector<std::byte>;
@@ -2807,7 +2828,8 @@ TEST_CASE("ScrollView preserves a PixelSurface edit across a delayed indirect OK
     auto stage(std::span<const std::byte> payload)
         -> std::expected<std::unique_ptr<ImageTransferLease>,
                          ErrorEvent> override {
-      auto locator = "/termforge-test-image-" + std::to_string(staged.size() + 1);
+      auto locator =
+          "/termforge-test-image-" + std::to_string(staged.size() + 1);
       staged.emplace(locator, Payload{payload.begin(), payload.end()});
       return std::make_unique<Lease>(std::move(locator), retired);
     }
@@ -2848,7 +2870,8 @@ TEST_CASE("ScrollView preserves a PixelSurface edit across a delayed indirect OK
     }
 
     auto read_available(char* out, int max) -> int override {
-      const auto count = std::min(incoming.size(), static_cast<std::size_t>(max));
+      const auto count =
+          std::min(incoming.size(), static_cast<std::size_t>(max));
       incoming.copy(out, count);
       incoming.erase(0, count);
       return static_cast<int>(count);
@@ -2862,7 +2885,8 @@ TEST_CASE("ScrollView preserves a PixelSurface edit across a delayed indirect OK
       dirty_at_write = surface.content_dirty();
       credits_at_write = surface.submission_count();
       if (renders == 2 && refuse_crop_write)
-        return std::unexpected(ErrorEvent{Severity::Warning, "sink", "refused"});
+        return std::unexpected(
+            ErrorEvent{Severity::Warning, "sink", "refused"});
       return {};
     }
   };
@@ -2871,7 +2895,8 @@ TEST_CASE("ScrollView preserves a PixelSurface edit across a delayed indirect OK
   constexpr Pixel b{255, 0, 0, 255};
   const Payload initial(8, std::byte{0xff}); // Two opaque white RGBA pixels.
   auto expected = initial;
-  if (edit) expected[1] = expected[2] = std::byte{0}; // First pixel becomes red.
+  if (edit)
+    expected[1] = expected[2] = std::byte{0}; // First pixel becomes red.
 
   auto transport = std::make_shared<Transport>();
   TestApp app(a);

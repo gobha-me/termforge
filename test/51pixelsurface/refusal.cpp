@@ -556,10 +556,8 @@ constexpr int ordinary_rows = 3;
 using HalfColors = std::array<Pixel, 2>;
 constexpr HalfColors a_initial{Pixel{180, 20, 30, 255},
                                Pixel{100, 30, 40, 255}};
-constexpr HalfColors a_update{Pixel{40, 170, 50, 255},
-                              Pixel{50, 100, 60, 255}};
-constexpr HalfColors a_retry{Pixel{190, 130, 60, 255},
-                             Pixel{110, 80, 40, 255}};
+constexpr HalfColors a_update{Pixel{40, 170, 50, 255}, Pixel{50, 100, 60, 255}};
+constexpr HalfColors a_retry{Pixel{190, 130, 60, 255}, Pixel{110, 80, 40, 255}};
 constexpr HalfColors b_initial{Pixel{50, 60, 190, 255},
                                Pixel{60, 70, 110, 255}};
 
@@ -775,8 +773,8 @@ auto check_ordinary_calls(const OrdinaryCalls& calls, Rect region, int borrows,
   }
 }
 
-auto check_ordinary_overlap(bool overlap, bool reverse_order, bool decline_clean)
-    -> void {
+auto check_ordinary_overlap(bool overlap, bool reverse_order,
+                            bool decline_clean) -> void {
   OrdinaryOverlapApp app{overlap, reverse_order, decline_clean};
   app.run();
   REQUIRE(app.sink.frames.size() == ordinary_frames);
@@ -792,8 +790,8 @@ auto check_ordinary_overlap(bool overlap, bool reverse_order, bool decline_clean
   constexpr std::array<std::uint64_t, ordinary_frames> a_acks{1, 2, 0, 0, 3, 0};
   constexpr std::array<std::uint64_t, ordinary_frames> b_acks{1, 0, 0, 0, 0, 0};
   constexpr std::array raster_cells{2, 1, 0, 1, 2, 0};
-  constexpr std::array a_colors{a_initial, a_update, a_update, a_retry, a_retry,
-                                a_retry};
+  constexpr std::array a_colors{a_initial, a_update, a_update,
+                                a_retry,   a_retry,  a_retry};
 
   tfsupport::TerminalGrid accepted{ordinary_cols, ordinary_rows};
   for (std::size_t frame = 0; frame < ordinary_frames; ++frame) {
@@ -803,7 +801,8 @@ auto check_ordinary_overlap(bool overlap, bool reverse_order, bool decline_clean
     CHECK(app.sink.accepted[frame] == !refused);
     CHECK(app.observations[frame].output_accepted == !refused);
     CHECK(app.observations[frame].bytes.total() == wire.size());
-    CHECK(tfsupport::count_of(wire, ordinary_half_block) == raster_cells[frame]);
+    CHECK(tfsupport::count_of(wire, ordinary_half_block) ==
+          raster_cells[frame]);
     if (frame == 2 || frame == 5) CHECK(wire.empty());
 
     // Decode the attempt against the previously accepted terminal state,
@@ -811,8 +810,8 @@ auto check_ordinary_overlap(bool overlap, bool reverse_order, bool decline_clean
     auto attempted = accepted;
     attempted.feed(wire);
     if (app.sink.accepted[frame]) accepted = attempted;
-    const bool b_wins = overlap && !reverse_order &&
-                        (frame == 0 || frame > ordinary_refusal);
+    const bool b_wins =
+        overlap && !reverse_order && (frame == 0 || frame > ordinary_refusal);
     const auto& attempted_at_a = b_wins ? b_initial : a_colors[frame];
     check_color_pair(attempted, app.a.rect(), attempted_at_a, "attempted");
     check_color_pair(accepted, app.a.rect(),
@@ -849,10 +848,18 @@ auto check_ordinary_overlap(bool overlap, bool reverse_order, bool decline_clean
 
 TEST_CASE("ordinary ANSI persistent overlap keeps main's frame behavior",
           "[pixelsurface][app][ansi][ordinary-ansi-418]") {
-  SECTION("overlap A then B") { check_ordinary_overlap(true, false, false); }
-  SECTION("overlap B then A") { check_ordinary_overlap(true, true, false); }
-  SECTION("disjoint A then B") { check_ordinary_overlap(false, false, false); }
-  SECTION("disjoint B then A") { check_ordinary_overlap(false, true, false); }
+  SECTION("overlap A then B") {
+    check_ordinary_overlap(true, false, false);
+  }
+  SECTION("overlap B then A") {
+    check_ordinary_overlap(true, true, false);
+  }
+  SECTION("disjoint A then B") {
+    check_ordinary_overlap(false, false, false);
+  }
+  SECTION("disjoint B then A") {
+    check_ordinary_overlap(false, true, false);
+  }
   SECTION("overlap A then B with clean B declining update and repeat borrows") {
     check_ordinary_overlap(true, false, true);
   }
@@ -1016,7 +1023,8 @@ auto check_force_witness(bool withhold_replay_text, bool refuse_neighbor,
   // Stop at the replay in the refusal control. The other runs include an
   // extra identical frame to prove the target and neighbor have gone quiet.
   if (replay.accepted)
-    frames.push_back({"", 0, 0, 0, true, 'I', replay.committed_raster_frame, '1'});
+    frames.push_back(
+        {"", 0, 0, 0, true, 'I', replay.committed_raster_frame, '1'});
   const auto& driver =
       app.run(withhold_replay_text, static_cast<int>(frames.size()));
   REQUIRE(app.rendered == frames.size());
@@ -1068,13 +1076,12 @@ auto check_force_witness(bool withhold_replay_text, bool refuse_neighbor,
     CHECK(committed.raster_frame == want.committed_raster_frame);
     CHECK(committed.neighbor == want.committed_neighbor);
 
-    const bool isolated_replay = frame == force_replay_frame && accepted &&
-                                 image_writes == 1 &&
-                                 target_writes_before_image == 0 &&
-                                 target_before_image == 'I';
+    const bool isolated_replay =
+        frame == force_replay_frame && accepted && image_writes == 1 &&
+        target_writes_before_image == 0 && target_before_image == 'I';
     CHECK(isolated_replay == want.isolated_replay);
-    check_ordinary_calls(app.target.calls(frame), force_target, want.image_draws,
-                         1, frame == 0 ? 1 : 0);
+    check_ordinary_calls(app.target.calls(frame), force_target,
+                         want.image_draws, 1, frame == 0 ? 1 : 0);
     CHECK_FALSE(app.dirty_after[frame]);
   }
 }

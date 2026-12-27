@@ -109,7 +109,8 @@ auto ScrollView::set_items(std::span<const ScrollViewItem> items)
       slot.captured_before_adoption = old->captured_before_adoption;
     } else {
       // Use geometry as a conservative placement signal at registration.
-      // Bounds can be assigned before draw, and cleared bounds carry no history.
+      // Bounds can be assigned before draw, and cleared bounds carry no
+      // history.
       slot.prior_placement_pending = !root->rect().empty();
       if (auto* nested = dynamic_cast<ScrollView*>(root)) {
         nested->unpublish_for_adoption();
@@ -337,9 +338,9 @@ auto ScrollView::prepare_layout(Rect physical) -> void {
     }
     auto* root = slot.item.widget;
     auto* nested = dynamic_cast<ScrollView*>(root);
-    const bool cancel = m_capture == root &&
-                        (cancel_previous_capture || clip != slot.clip ||
-                         local != slot.child_rect);
+    const bool cancel =
+        m_capture == root && (cancel_previous_capture || clip != slot.clip ||
+                              local != slot.child_rect);
     if (cancel && !nested)
       cancel_capture();
     else if (slot.captured_before_adoption)
@@ -578,13 +579,15 @@ auto ScrollView::on_mouse(const MouseEvent& mouse) -> bool {
     if (!is_vertical_wheel(mouse)) return false;
     if (m_viewport.contains(mouse.x, mouse.y)) {
       const auto* slot = child_at(mouse.x, mouse.y, true);
-      if (slot && forward_event(*slot->item.widget, translated(mouse, slot->clip)))
+      if (slot &&
+          forward_event(*slot->item.widget, translated(mouse, slot->clip)))
         return true;
 
       const Wide next = Wide{m_offset} + detail::wheel_delta(mouse.scroll_up);
       const Wide limit = std::max(0, m_height - m_drawn_rect.h);
       change_offset(static_cast<int>(std::clamp<Wide>(next, 0, limit)));
-      return true;  // Keep vertical wheel inside the visible viewport at a limit.
+      return true; // Keep vertical wheel inside the visible viewport at a
+                   // limit.
     }
   }
 

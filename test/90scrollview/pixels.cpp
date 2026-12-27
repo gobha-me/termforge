@@ -336,11 +336,14 @@ TEST_CASE("ScrollView reuses a clean opaque Kitty root across a pushed resize",
   bool decline = true;
   bool refuse = false;
   bool delayed = false;
-  SECTION("pushed resize with the same bytes available") { decline = false; }
+  SECTION("pushed resize with the same bytes available") {
+    decline = false;
+  }
   SECTION("matching viewport-only crop with a declining producer") {
     pushed = false;
   }
-  SECTION("pushed resize with a declining producer") {}
+  SECTION("pushed resize with a declining producer") {
+  }
   SECTION("refuse and retry a crop of an already confirmed root") {
     refuse = true;
   }
@@ -369,7 +372,8 @@ TEST_CASE("ScrollView reuses a clean opaque Kitty root across a pushed resize",
   app.plate.opaque_art = {ImageFormat::Rgba32Zlib, original_bytes, {2, 1}};
   app.plate.placement.source = PixelRect{0, 0, 2, 1};
   app.plate.placement.layer = ImageLayer::above_text(2);
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
   app.outer.set_geometry(full);
 
   const int first_ack = delayed ? 2 : 1;
@@ -424,8 +428,9 @@ TEST_CASE("ScrollView reuses a clean opaque Kitty root across a pushed resize",
     CHECK(app.plate.encoded_borrows.size() ==
           encoded_before + (new_content ? 1u : 0u));
     CHECK(app.plate.borrows.size() == raw_before);
-    CHECK(app.plate.submissions.size() ==
-          (pending_initial ? 0u : frame == 6 ? 2u : 1u));
+    CHECK(app.plate.submissions.size() == (pending_initial ? 0u
+                                           : frame == 6    ? 2u
+                                                           : 1u));
     CHECK(app.plate.state.content_dirty == (pending_initial || frame == 5));
     CHECK(screen.text_at(10, 1) == (pending_initial ? "Q" : ""));
   };
@@ -466,8 +471,8 @@ TEST_CASE("ScrollView reuses a clean opaque Kitty root across a pushed resize",
       CHECK(chunks.empty());
     }
     CHECK(tfsupport::data_deletes_of(wire, root_id) == 0);
-    const bool retires_prior = frame == 4 ||
-        (!delayed && (frame == 2 || (frame == 3 && refuse)));
+    const bool retires_prior =
+        frame == 4 || (!delayed && (frame == 2 || (frame == 3 && refuse)));
     CHECK(tfsupport::placement_deletes_of(wire, root_id) ==
           (retires_prior ? 1 : 0));
 
@@ -498,8 +503,8 @@ TEST_CASE("ScrollView reuses a clean opaque Kitty root across a pushed resize",
   REQUIRE(app.sink.writes.size() == 8); // Seven frames, then shutdown.
   CHECK(app.plate.encoded_borrows == std::vector<Rect>{producer, producer});
   CHECK(app.plate.borrows.empty());
-  CHECK(app.plate.submissions ==
-        std::vector<std::pair<Rect, std::uint64_t>>{{producer, 7}, {producer, 8}});
+  CHECK(app.plate.submissions == std::vector<std::pair<Rect, std::uint64_t>>{
+                                     {producer, 7}, {producer, 8}});
   REQUIRE(app.errors.size() == (refuse ? 1u : 0u));
   if (refuse) CHECK(app.errors.front().source == "sink");
 }
@@ -747,14 +752,13 @@ TEST_CASE("ScrollView keeps authored cells while a new opaque root is pending",
           "[scrollview][pixels][scrollview-opaque-transition]") {
   // Valid 100 by 70 grayscale PNG, matching the producer's declaration.
   constexpr std::array<unsigned char, 78> png{
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00,
-      0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x64,
-      0x00, 0x00, 0x00, 0x46, 0x01, 0x00, 0x00, 0x00, 0x00, 0x12,
-      0xfd, 0x0c, 0xc4, 0x00, 0x00, 0x00, 0x15, 0x49, 0x44, 0x41,
-      0x54, 0x78, 0x9c, 0x63, 0xf8, 0x8f, 0x0c, 0x18, 0x46, 0x79,
-      0xa3, 0xbc, 0x51, 0xde, 0x10, 0xe7, 0x01, 0x00, 0x67, 0xb1,
-      0x8a, 0xa0, 0xd8, 0xaf, 0x23, 0x82, 0x00, 0x00, 0x00, 0x00,
-      0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+      0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x64, 0x00, 0x00, 0x00, 0x46,
+      0x01, 0x00, 0x00, 0x00, 0x00, 0x12, 0xfd, 0x0c, 0xc4, 0x00, 0x00, 0x00,
+      0x15, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0x8f, 0x0c, 0x18,
+      0x46, 0x79, 0xa3, 0xbc, 0x51, 0xde, 0x10, 0xe7, 0x01, 0x00, 0x67, 0xb1,
+      0x8a, 0xa0, 0xd8, 0xaf, 0x23, 0x82, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+      0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
   };
   ScrollPixelApp app;
   app.register_nested();
@@ -803,8 +807,8 @@ TEST_CASE("ScrollView keeps authored cells while a new opaque root is pending",
   REQUIRE_FALSE(raster_id.empty());
   CHECK(tfsupport::total_data_transmits(app.sink.writes[0]) == 1);
   CHECK(tfsupport::data_deletes_of(
-            app.sink.writes[1], static_cast<std::uint32_t>(std::stoul(raster_id))) ==
-        1);
+            app.sink.writes[1],
+            static_cast<std::uint32_t>(std::stoul(raster_id))) == 1);
 
   tfsupport::TerminalGrid grid(12, 8);
   grid.feed(app.sink.writes[0]);
@@ -828,8 +832,8 @@ TEST_CASE("ScrollView keeps authored cells while a new opaque root is pending",
   CHECK(tfsupport::apcs(app.sink.writes[4]).empty());
   CHECK(app.plate.encoded_borrows == std::vector<Rect>{producer, producer});
   CHECK(app.plate.borrows.size() == 1);
-  CHECK(app.plate.submissions ==
-        std::vector<std::pair<Rect, std::uint64_t>>{{producer, 7}, {producer, 8}});
+  CHECK(app.plate.submissions == std::vector<std::pair<Rect, std::uint64_t>>{
+                                     {producer, 7}, {producer, 8}});
   CHECK_FALSE(app.plate.state.content_dirty);
   CHECK(app.errors.empty());
 }
@@ -939,7 +943,8 @@ TEST_CASE("ScrollView keeps a wide glyph intact on overlapping pin refusal",
   SECTION("the cached placement would split the authored glyph") {
     wide = true;
   }
-  SECTION("the overlap has two independent ASCII cells") {}
+  SECTION("the overlap has two independent ASCII cells") {
+  }
 
   const Rect narrow_region{1, 0, 1, 1};
   const std::string_view continuation{"\0", 1};
@@ -994,7 +999,8 @@ TEST_CASE("ScrollView keeps a wide glyph intact on overlapping pin refusal",
   CHECK(app.sink.accepted == std::vector<bool>(4, true));
   const auto first = tfsupport::placements(app.sink.writes[0]);
   REQUIRE(first.size() == 1);
-  const auto id = static_cast<std::uint32_t>(std::stoul(key_value(first[0], "i")));
+  const auto id =
+      static_cast<std::uint32_t>(std::stoul(key_value(first[0], "i")));
   CHECK(app.sink.writes[0].find("\033[1;2H\033_Ga=p") != std::string::npos);
   CHECK(tfsupport::total_data_transmits(app.sink.writes[0]) == 1);
 
@@ -1006,8 +1012,7 @@ TEST_CASE("ScrollView keeps a wide glyph intact on overlapping pin refusal",
   CHECK(tfsupport::placement_deletes_of(refused_frame, id) == (wide ? 1 : 0));
   CHECK(tfsupport::placements_of(app.sink.writes[2], id) == (wide ? 1 : 0));
   CHECK(tfsupport::total_data_transmits(app.sink.writes[2]) == 0);
-  if (wide)
-    CHECK(refused_frame.find("界") != std::string::npos);
+  if (wide) CHECK(refused_frame.find("界") != std::string::npos);
 
   CHECK(leaf.broad_borrows == 3);
   CHECK(leaf.narrow_borrows == 1);
@@ -1025,8 +1030,11 @@ TEST_CASE("ScrollView repairs refused cells across ordinary pixel regions",
   bool wide = false;
   bool ordinary_covers = false;
   bool repaint = false;
-  SECTION("both pins refuse over a wide glyph") { wide = true; }
-  SECTION("both pins refuse over independent ASCII cells") {}
+  SECTION("both pins refuse over a wide glyph") {
+    wide = true;
+  }
+  SECTION("both pins refuse over independent ASCII cells") {
+  }
   SECTION("an ordinary image covers one independent ASCII cell") {
     ordinary_covers = true;
   }
@@ -1048,8 +1056,7 @@ TEST_CASE("ScrollView repairs refused cells across ordinary pixel regions",
     ScrollPixelApp app;
     app.plate.art = tfsupport::solid(2, 1, Pixel{100, 60, 30, 255});
     app.control.art = tfsupport::solid(1, 1, Pixel{60, 90, 140, 255});
-    if (ordinary_covers)
-      app.control.state.mode = PixelRegionMode::Immediate;
+    if (ordinary_covers) app.control.state.mode = PixelRegionMode::Immediate;
     REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&app.plate, broad}}));
     app.outer.set_geometry(broad);
     app.control.set_geometry(narrow);
@@ -1063,13 +1070,14 @@ TEST_CASE("ScrollView repairs refused cells across ordinary pixel regions",
     Cell repainted;
     int observed = 0;
     app.paint = [&](Screen& screen, int frame) {
-      // The loop dispatches frame-zero image diagnostics at the next input pass.
+      // The loop dispatches frame-zero image diagnostics at the next input
+      // pass.
       if (frame != 0) return;
       app.reserve_pins();
       app.control.draw(screen);
       app.outer.draw(screen);
-      screen.write_text(0, 0, wide ? "界" : "QR", {210, 90, 40},
-                        {20, 30, 50}, Attr::Bold);
+      screen.write_text(0, 0, wide ? "界" : "QR", {210, 90, 40}, {20, 30, 50},
+                        Attr::Bold);
       painted = &screen;
       REQUIRE(screen.text_at(0, 0) == (wide ? "界" : "Q"));
       REQUIRE(screen.text_at(1, 0) == (wide ? continuation : "R"));
@@ -1123,12 +1131,15 @@ TEST_CASE("ScrollView repairs refused cells across ordinary pixel regions",
     CHECK(app.control.submissions.empty());
     CHECK(app.plate.borrows.size() == 1);
     CHECK(app.control.borrows.size() == 1);
-    const auto refusals = std::ranges::count_if(app.errors, [](const auto& error) {
-      return error.severity == Severity::Warning && error.source == "kitty" &&
-             error.message.starts_with("pin_image:") &&
-             error.message.find("application-resident ids are unavailable") !=
-                 std::string::npos;
-    });
+    const auto refusals =
+        std::ranges::count_if(app.errors, [](const auto& error) {
+          return error.severity == Severity::Warning &&
+                 error.source == "kitty" &&
+                 error.message.starts_with("pin_image:") &&
+                 error.message.find(
+                     "application-resident ids are unavailable") !=
+                     std::string::npos;
+        });
     const auto expected_refusals = ordinary_covers ? 1 : 2;
     CHECK(refusals == expected_refusals);
     CHECK(app.errors.size() == static_cast<std::size_t>(expected_refusals));
@@ -1144,7 +1155,8 @@ TEST_CASE("ScrollView repairs refused cells across ordinary pixel regions",
       CHECK(wire.find("\033[1;2H\033_Ga=p") != std::string::npos);
     }
     if (wide)
-      CHECK((wire.find("界") != std::string::npos) == !(ordinary_covers || repaint));
+      CHECK((wire.find("界") != std::string::npos) ==
+            !(ordinary_covers || repaint));
   }
 }
 
@@ -1154,7 +1166,8 @@ TEST_CASE("ScrollView distinguishes an authored blank from a speculative blank",
   SECTION("a later viewport draw is followed by an explicit Cell blank") {
     repainted = true;
   }
-  SECTION("the earlier collection's blank receives no paint") {}
+  SECTION("the earlier collection's blank receives no paint") {
+  }
 
   const Rect viewport{0, 0, 2, 1};
   const Rect ordinary{1, 0, 1, 1};
@@ -1166,7 +1179,8 @@ TEST_CASE("ScrollView distinguishes an authored blank from a speculative blank",
   ScrollPixelApp app;
   app.plate.art = tfsupport::solid(2, 1, Pixel{100, 60, 30, 255});
   app.control.art = tfsupport::solid(1, 1, Pixel{60, 90, 140, 255});
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&app.plate, viewport}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&app.plate, viewport}}));
   app.outer.set_geometry(viewport);
   app.control.set_geometry(ordinary);
 
@@ -1259,7 +1273,8 @@ TEST_CASE("ScrollView distinguishes an authored blank from a speculative blank",
 TEST_CASE("ScrollView checks the live glyph at an integral crop edge",
           "[scrollview][pixels][scrollview-repainted-crop-edge]") {
   bool cleared = true;
-  SECTION("a clear followed by a viewport repaint removes the wide glyph") {}
+  SECTION("a clear followed by a viewport repaint removes the wide glyph") {
+  }
   SECTION("the lead and the speculatively blanked continuation are live") {
     cleared = false;
   }
@@ -1272,7 +1287,8 @@ TEST_CASE("ScrollView checks the live glyph at an integral crop edge",
   ScrollPixelApp app;
   app.plate.art = tfsupport::solid(2, 1, Pixel{100, 60, 30, 255});
   app.control.art = tfsupport::solid(1, 1, Pixel{60, 90, 140, 255});
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
   app.outer.set_geometry(viewport);
   app.control.set_geometry(ordinary);
 
@@ -1286,8 +1302,7 @@ TEST_CASE("ScrollView checks the live glyph at an integral crop edge",
     if (frame != 0) return;
     app.outer.draw(screen);
     app.control.draw(screen);
-    screen.write_text(0, 0, "界", {210, 90, 40}, {20, 30, 50},
-                      Attr::Underline);
+    screen.write_text(0, 0, "界", {210, 90, 40}, {20, 30, 50}, Attr::Underline);
     painted = &screen;
     lead = painted->at(0, 0);
     REQUIRE(screen.text_at(0, 0) == "界");
@@ -1383,12 +1398,14 @@ TEST_CASE("ScrollView checks the live glyph at an integral crop edge",
   }
 }
 
-TEST_CASE("ScrollView distinguishes a default crop-edge lead from image blanking",
-          "[scrollview][pixels][scrollview-default-crop-edge]") {
+TEST_CASE(
+    "ScrollView distinguishes a default crop-edge lead from image blanking",
+    "[scrollview][pixels][scrollview-default-crop-edge]") {
   bool repaint = true;
   bool clear_lead_with_image = false;
   int crop_x = 0;
-  SECTION("an explicit default lead falls outside the earlier image clear") {}
+  SECTION("an explicit default lead falls outside the earlier image clear") {
+  }
   SECTION("a live wide lead still vetoes the crop") {
     repaint = false;
   }
@@ -1404,14 +1421,15 @@ TEST_CASE("ScrollView distinguishes a default crop-edge lead from image blanking
 
   const Rect producer{0, 0, 2, 1};
   const Rect viewport{crop_x, 0, 1, 1};
-  const Rect ordinary = clear_lead_with_image ? Rect{0, 0, 2, 1}
-                                             : Rect{1, 0, 1, 1};
+  const Rect ordinary =
+      clear_lead_with_image ? Rect{0, 0, 2, 1} : Rect{1, 0, 1, 1};
   const std::string_view continuation{"\0", 1};
   const Cell defaults;
   ScrollPixelApp app;
   app.plate.art = tfsupport::solid(2, 1, Pixel{100, 60, 30, 255});
   app.control.art = tfsupport::solid(ordinary.w, 1, Pixel{60, 90, 140, 255});
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
   app.outer.set_geometry(viewport);
   app.control.set_geometry(ordinary);
 
@@ -1433,7 +1451,8 @@ TEST_CASE("ScrollView distinguishes a default crop-edge lead from image blanking
     REQUIRE(ordinary.contains(0, 0) == clear_lead_with_image);
     app.collect(app.control);
     REQUIRE(painted->at(1, 0) == defaults);
-    REQUIRE(painted->at(0, 0) == (clear_lead_with_image ? defaults : wide_lead));
+    REQUIRE(painted->at(0, 0) ==
+            (clear_lead_with_image ? defaults : wide_lead));
     if (repaint) {
       screen.clear();
       app.outer.draw(screen);
@@ -1501,8 +1520,9 @@ TEST_CASE("ScrollView distinguishes a default crop-edge lead from image blanking
   CHECK(key_value(placed.front(), "c") == (clear_lead_with_image ? "2" : "1"));
   CHECK(key_value(placed.front(), "r") == "1");
   CHECK_FALSE(tfsupport::has_key(placed.front(), "x"));
-  CHECK(wire.find(clear_lead_with_image ? "\033[1;1H\033_Ga=p"
-                                       : "\033[1;2H\033_Ga=p") != std::string::npos);
+  CHECK(wire.find(clear_lead_with_image
+                      ? "\033[1;1H\033_Ga=p"
+                      : "\033[1;2H\033_Ga=p") != std::string::npos);
   if (repaint) {
     CHECK(wire.find("\033[1;1H\033_Ga=p") != std::string::npos);
     if (placed.size() == 2) {
@@ -1532,7 +1552,8 @@ TEST_CASE("ScrollView distinguishes a default crop-edge lead from image blanking
 TEST_CASE("ScrollView crops between sequential repaints of a wide background",
           "[scrollview][pixels][scrollview-live-tail]") {
   bool default_lead = false;
-  SECTION("the viewport paints a narrow lead") {}
+  SECTION("the viewport paints a narrow lead") {
+  }
   SECTION("the viewport lead is explicitly reset to default") {
     default_lead = true;
   }
@@ -1548,7 +1569,8 @@ TEST_CASE("ScrollView crops between sequential repaints of a wide background",
   app.control.art = tfsupport::solid(2, 1, Pixel{60, 90, 140, 255});
   app.control.placement.source = PixelRect{1, 0, 1, 1};
   app.control.state.content_revision = 11;
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
   app.outer.set_geometry(viewport);
   app.control.set_geometry(sibling);
   auto selected = std::make_unique<KittyDriver>();
@@ -1644,9 +1666,14 @@ TEST_CASE("ScrollView keeps a crop refusal for a live tail of a wide grapheme",
           "[scrollview][pixels][scrollview-live-tail-control]") {
   bool saved_lead = false;
   int crop_x = 0;
-  SECTION("a live wide lead crosses the right edge") {}
-  SECTION("a live wide lead crosses the left edge") { crop_x = 1; }
-  SECTION("a saved wide lead crosses the right edge") { saved_lead = true; }
+  SECTION("a live wide lead crosses the right edge") {
+  }
+  SECTION("a live wide lead crosses the left edge") {
+    crop_x = 1;
+  }
+  SECTION("a saved wide lead crosses the right edge") {
+    saved_lead = true;
+  }
   SECTION("a saved wide lead crosses the left edge") {
     saved_lead = true;
     crop_x = 1;
@@ -1661,7 +1688,8 @@ TEST_CASE("ScrollView keeps a crop refusal for a live tail of a wide grapheme",
   ScrollPixelApp app;
   app.plate.art = tfsupport::solid(2, 1, Pixel{100, 60, 30, 255});
   app.control.art = tfsupport::solid(1, 1, Pixel{60, 90, 140, 255});
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
   app.outer.set_geometry(viewport);
   app.control.set_geometry(sibling);
 
@@ -1702,9 +1730,9 @@ TEST_CASE("ScrollView keeps a crop refusal for a live tail of a wide grapheme",
 
   CHECK(app.plate.submissions.empty());
   using Submission = std::pair<Rect, std::uint64_t>;
-  CHECK(app.control.submissions ==
-        (saved_lead ? std::vector<Submission>{{sibling, 7}}
-                    : std::vector<Submission>{}));
+  CHECK(app.control.submissions == (saved_lead
+                                        ? std::vector<Submission>{{sibling, 7}}
+                                        : std::vector<Submission>{}));
   REQUIRE(app.errors.size() == 1);
   CHECK(app.errors.front().severity == Severity::Warning);
   CHECK(app.errors.front().source == "app");
@@ -1742,8 +1770,9 @@ struct AnsiScrollSlot final : Widget {
 
 } // namespace
 
-TEST_CASE("ScrollView keeps a clean ANSI raster through a viewport counter-move",
-          "[scrollview][pixels][ansi-counter-move]") {
+TEST_CASE(
+    "ScrollView keeps a clean ANSI raster through a viewport counter-move",
+    "[scrollview][pixels][ansi-counter-move]") {
   struct Step {
     Rect viewport;
     Rect region;
@@ -1764,8 +1793,10 @@ TEST_CASE("ScrollView keeps a clean ANSI raster through a viewport counter-move"
       Step{counter_moved, second_region, 0, false},
       Step{counter_moved, second_region, 0, false},
       Step{moved, second_region, 1, true}, // Destination changes.
-      Step{moved, second_region, 0, false, false}, // Unrelated cell write refused.
-      Step{moved, second_region, 1, true}, // Renderer repaints the clean raster.
+      Step{moved, second_region, 0, false,
+           false}, // Unrelated cell write refused.
+      Step{moved, second_region, 1,
+           true},                         // Renderer repaints the clean raster.
       Step{moved, wider_region, 2, true}, // Producer and destination widen.
       Step{moved, wider_region, 2, true, false}, // Dirty revision is refused.
       Step{moved, wider_region, 2, true, true, true},
@@ -1782,8 +1813,8 @@ TEST_CASE("ScrollView keeps a clean ANSI raster through a viewport counter-move"
   REQUIRE_FALSE(ansi->capabilities().kitty_graphics);
   REQUIRE(ansi->max_pinned_images() == 0);
   REQUIRE(ansi->supports_image_placement(leaf.placement));
-  CHECK_FALSE(ansi->supports_image_placement(
-      {.source = PixelRect{0, 0, 1, 1}}));
+  CHECK_FALSE(
+      ansi->supports_image_placement({.source = PixelRect{0, 0, 1, 1}}));
 
   app.paint = [&](Screen& screen, int i) {
     const auto& step = steps.at(i);
@@ -1837,7 +1868,8 @@ TEST_CASE("ScrollView keeps a clean ANSI raster through a viewport counter-move"
     REQUIRE(leaf.placement_rects.size() == frame + 1);
     CHECK(leaf.state_rects.back() == step.region);
     CHECK(leaf.placement_rects.back() == step.region);
-    const std::size_t encoded_calls = leaf.encoded_borrows.size() - prior_encoded;
+    const std::size_t encoded_calls =
+        leaf.encoded_borrows.size() - prior_encoded;
     const std::size_t raster_calls = leaf.borrows.size() - prior_raster;
     CHECK(encoded_calls == static_cast<std::size_t>(step.borrow));
     CHECK(raster_calls == static_cast<std::size_t>(step.borrow));
@@ -1881,7 +1913,8 @@ TEST_CASE("ScrollView keeps a clean ANSI raster through a viewport counter-move"
 TEST_CASE("ScrollView repaints an ANSI raster after partial visibility",
           "[scrollview][pixels][ansi-partial-recovery]") {
   bool change_content = false;
-  SECTION("the accepted revision stays clean") {}
+  SECTION("the accepted revision stays clean") {
+  }
   SECTION("a new revision dirties while the crop is refused") {
     change_content = true;
   }
@@ -1910,8 +1943,8 @@ TEST_CASE("ScrollView repaints an ANSI raster after partial visibility",
   REQUIRE_FALSE(ansi->capabilities().kitty_graphics);
   REQUIRE(ansi->max_pinned_images() == 0);
   REQUIRE(ansi->supports_image_placement(leaf.placement));
-  REQUIRE_FALSE(ansi->supports_image_placement(
-      {.source = PixelRect{0, 0, 1, 1}}));
+  REQUIRE_FALSE(
+      ansi->supports_image_placement({.source = PixelRect{0, 0, 1, 1}}));
 
   app.paint = [&](Screen& screen, int i) {
     const Rect viewport = viewports.at(i);
@@ -2041,8 +2074,8 @@ auto require_ansi_vacated_cell_wire(std::string_view wire) -> void {
         REQUIRE(separators == 1);
       } else {
         REQUIRE(wire[final] == 'm');
-        const bool rgb = parameters.starts_with("38;2;") ||
-                         parameters.starts_with("48;2;");
+        const bool rgb =
+            parameters.starts_with("38;2;") || parameters.starts_with("48;2;");
         REQUIRE(((rgb && separators == 4) || parameters == "0" ||
                  parameters == "3" || parameters == "4"));
       }
@@ -2057,10 +2090,12 @@ auto require_ansi_vacated_cell_wire(std::string_view wire) -> void {
 
 } // namespace
 
-TEST_CASE("ScrollView restores the physical cell outside a narrowed ANSI viewport",
-          "[scrollview][pixels][ansi-vacated-cell]") {
+TEST_CASE(
+    "ScrollView restores the physical cell outside a narrowed ANSI viewport",
+    "[scrollview][pixels][ansi-vacated-cell]") {
   bool authored_neighbor = false;
-  SECTION("the vacated cell is the default Screen cell") {}
+  SECTION("the vacated cell is the default Screen cell") {
+  }
   SECTION("the vacated cell carries independently authored content") {
     authored_neighbor = true;
   }
@@ -2094,8 +2129,8 @@ TEST_CASE("ScrollView restores the physical cell outside a narrowed ANSI viewpor
   REQUIRE(ansi->max_pinned_images() == 0);
   REQUIRE(leaf.placement.fit == PlacementFit::Stretch);
   REQUIRE(ansi->supports_image_placement(leaf.placement));
-  REQUIRE_FALSE(ansi->supports_image_placement(
-      {.source = PixelRect{0, 0, 1, 1}}));
+  REQUIRE_FALSE(
+      ansi->supports_image_placement({.source = PixelRect{0, 0, 1, 1}}));
 
   Cell right_cell;
   std::string right_text;
@@ -2146,7 +2181,7 @@ TEST_CASE("ScrollView restores the physical cell outside a narrowed ANSI viewpor
         hex += digits[byte & 0x0f];
       }
       INFO("accepted hex " << (authored_neighbor ? "neighbor" : "default")
-                          << ' ' << frame << ' ' << (hex.empty() ? "-" : hex));
+                           << ' ' << frame << ' ' << (hex.empty() ? "-" : hex));
       CHECK(observed.bytes.cells == wire.size());
     }
     CHECK(observed.bytes.image_transmit == 0);
@@ -2244,8 +2279,8 @@ TEST_CASE("ScrollView narrowing preserves a clean overlapping ANSI raster",
   REQUIRE(ansi->max_pinned_images() == 0);
   REQUIRE(ansi->supports_image_placement(leaf.placement));
   REQUIRE(ansi->supports_image_placement(control.placement));
-  REQUIRE_FALSE(ansi->supports_image_placement(
-      {.source = PixelRect{0, 0, 1, 1}}));
+  REQUIRE_FALSE(
+      ansi->supports_image_placement({.source = PixelRect{0, 0, 1, 1}}));
 
   app.paint = [&](Screen& screen, int i) {
     const Rect viewport = viewports.at(i);
@@ -2288,7 +2323,8 @@ TEST_CASE("ScrollView narrowing preserves a clean overlapping ANSI raster",
         hex += digits[byte >> 4];
         hex += digits[byte & 0x0f];
       }
-      INFO("accepted overlap hex " << frame << ' ' << (hex.empty() ? "-" : hex));
+      INFO("accepted overlap hex " << frame << ' '
+                                   << (hex.empty() ? "-" : hex));
       CHECK(observed.bytes.cells == wire.size());
     }
     CHECK(observed.bytes.image_transmit == 0);
@@ -2353,11 +2389,13 @@ TEST_CASE("ScrollView narrowing preserves a clean overlapping ANSI raster",
         "ScrollView pixel region: driver cannot honour the image placement");
 }
 
-TEST_CASE("ScrollView refusal restores only the latest fallback at each physical cell",
+TEST_CASE("ScrollView refusal restores only the latest fallback at each "
+          "physical cell",
           "[scrollview][pixels][scrollview-repaint-controls]") {
   enum class Repaint { None, Disjoint, OtherScreen, Overlap, DuringDraw };
   auto repaint = Repaint::None;
-  SECTION("mutable reads and repeated collection with no repaint") {}
+  SECTION("mutable reads and repeated collection with no repaint") {
+  }
   SECTION("repeated physical draws outside the saved cells") {
     repaint = Repaint::Disjoint;
   }
@@ -2397,12 +2435,11 @@ TEST_CASE("ScrollView refusal restores only the latest fallback at each physical
   REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&app.plate, region}}));
   app.outer.set_geometry(region);
   const bool collect_during_draw = repaint == Repaint::DuringDraw;
-  Widget& repaint_leaf = collect_during_draw ? static_cast<Widget&>(probe)
-                                            : app.hidden;
+  Widget& repaint_leaf =
+      collect_during_draw ? static_cast<Widget&>(probe) : app.hidden;
   REQUIRE(app.nested.set_items(
       std::array{ScrollViewItem{&repaint_leaf, local_repaint}}));
-  app.nested.set_geometry(
-      {repaint == Repaint::Disjoint ? 5 : 1, 0, 2, 1});
+  app.nested.set_geometry({repaint == Repaint::Disjoint ? 5 : 1, 0, 2, 1});
 
   auto selected = std::make_unique<KittyDriver>();
   const auto capacity = selected->max_pinned_images();
@@ -2433,7 +2470,8 @@ TEST_CASE("ScrollView refusal restores only the latest fallback at each physical
     const auto glyph = frame == 0 ? "R" : "T";
     for (int y = 0; y < region.h; ++y)
       for (int x = 0; x < region.w; ++x) {
-        REQUIRE(screen.write_text(x, y, glyph, old_fg, old_bg, Attr::Bold) == 1);
+        REQUIRE(screen.write_text(x, y, glyph, old_fg, old_bg, Attr::Bold) ==
+                1);
         expect_cell(screen, x, y, glyph);
       }
     Cell& middle = screen.at(1, 0);
@@ -2469,8 +2507,8 @@ TEST_CASE("ScrollView refusal restores only the latest fallback at each physical
         if (repaint == Repaint::Overlap || collect_during_draw) {
           middle = Cell{};
           expect_cell(screen, 1, 0, "");
-          REQUIRE(screen.write_text(2, 0, "N", new_fg, new_bg, Attr::Underline) ==
-                  1);
+          REQUIRE(screen.write_text(2, 0, "N", new_fg, new_bg,
+                                    Attr::Underline) == 1);
           expect_cell(screen, 2, 0, "N");
         }
       }
@@ -2528,8 +2566,9 @@ TEST_CASE("ScrollView refusal restores only the latest fallback at each physical
   }
 }
 
-TEST_CASE("ScrollView keeps an accepted raster and its clean neighbor after repaint",
-          "[scrollview][pixels][scrollview-repaint-controls]") {
+TEST_CASE(
+    "ScrollView keeps an accepted raster and its clean neighbor after repaint",
+    "[scrollview][pixels][scrollview-repaint-controls]") {
   constexpr Rect region{1, 1, 2, 1};
   constexpr Rect producer{0, 0, 2, 1};
   constexpr Rect neighbor{3, 1, 1, 1};
@@ -2541,7 +2580,8 @@ TEST_CASE("ScrollView keeps an accepted raster and its clean neighbor after repa
   app.control.art.at(0, 1) = Pixel{207, 53, 91, 255};
   app.control.state.content_revision = 19;
   app.control.set_geometry(neighbor);
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
   app.outer.set_geometry(region);
 
   const Screen* painted = nullptr;
@@ -2554,7 +2594,8 @@ TEST_CASE("ScrollView keeps an accepted raster and its clean neighbor after repa
     REQUIRE(screen.text_at(3, 1) == "Q");
     app.collect(app.outer);
     app.collect(app.control);
-    for (int x = 1; x <= 3; ++x) CHECK(screen.at(x, 1) == defaults);
+    for (int x = 1; x <= 3; ++x)
+      CHECK(screen.at(x, 1) == defaults);
     app.outer.draw(screen);
     REQUIRE(screen.text_at(1, 1) == "Q");
     REQUIRE(screen.text_at(2, 1) == "Q");
@@ -2596,12 +2637,25 @@ TEST_CASE("ScrollView keeps an accepted raster and its clean neighbor after repa
 
 TEST_CASE("ScrollView pin refusal preserves an explicit physical clear or fill",
           "[scrollview][pixels][scrollview-physical-clear]") {
-  enum class Repaint { Clear, IntersectingFill, DisjointFill, OtherScreen, EqualCell };
+  enum class Repaint {
+    Clear,
+    IntersectingFill,
+    DisjointFill,
+    OtherScreen,
+    EqualCell
+  };
   auto repaint = Repaint::Clear;
-  SECTION("clear the physical Screen") {}
-  SECTION("fill the collected cell") { repaint = Repaint::IntersectingFill; }
-  SECTION("fill a disjoint cell on the same row") { repaint = Repaint::DisjointFill; }
-  SECTION("clear and fill a different Screen") { repaint = Repaint::OtherScreen; }
+  SECTION("clear the physical Screen") {
+  }
+  SECTION("fill the collected cell") {
+    repaint = Repaint::IntersectingFill;
+  }
+  SECTION("fill a disjoint cell on the same row") {
+    repaint = Repaint::DisjointFill;
+  }
+  SECTION("clear and fill a different Screen") {
+    repaint = Repaint::OtherScreen;
+  }
   SECTION("assign the same value through a retained Cell reference") {
     repaint = Repaint::EqualCell;
   }
@@ -2657,9 +2711,7 @@ TEST_CASE("ScrollView pin refusal preserves an explicit physical clear or fill",
         fill_blank(other, 1);
         break;
       }
-      case Repaint::EqualCell:
-        cell = blank;
-        break;
+      case Repaint::EqualCell: cell = blank; break;
     }
     CHECK(cell == blank);
   };
@@ -2690,18 +2742,26 @@ TEST_CASE("ScrollView pin refusal preserves an explicit physical clear or fill",
   REQUIRE(app.errors.size() == 1);
   CHECK(app.errors.front().severity == Severity::Warning);
   CHECK(app.errors.front().source == "kitty");
-  CHECK(app.errors.front().message.find("application-resident ids are unavailable") !=
-        std::string::npos);
+  CHECK(app.errors.front().message.find(
+            "application-resident ids are unavailable") != std::string::npos);
 }
 
 TEST_CASE("ScrollView erases authored blanks in a refused ANSI crop",
           "[scrollview][pixels][ansi-blank-crop]") {
   enum class Scenario {
-    Default, Styled, Covered, RefusedOverlap, SinkRefused, Moved
+    Default,
+    Styled,
+    Covered,
+    RefusedOverlap,
+    SinkRefused,
+    Moved
   };
   Scenario scenario = Scenario::Default;
-  SECTION("default neighbor") {}
-  SECTION("styled neighbor") { scenario = Scenario::Styled; }
+  SECTION("default neighbor") {
+  }
+  SECTION("styled neighbor") {
+    scenario = Scenario::Styled;
+  }
   SECTION("a clean raster covers the authored blank") {
     scenario = Scenario::Covered;
   }
@@ -2739,8 +2799,8 @@ TEST_CASE("ScrollView erases authored blanks in a refused ANSI crop",
   REQUIRE(ansi->max_pinned_images() == 0);
   REQUIRE(leaf.placement.fit == PlacementFit::Stretch);
   REQUIRE(ansi->supports_image_placement(leaf.placement));
-  REQUIRE_FALSE(ansi->supports_image_placement(
-      {.source = PixelRect{0, 0, 1, 1}}));
+  REQUIRE_FALSE(
+      ansi->supports_image_placement({.source = PixelRect{0, 0, 1, 1}}));
 
   constexpr Rect overlap{left, row, 1, 1};
   auto& control = app.control;
@@ -2756,8 +2816,8 @@ TEST_CASE("ScrollView erases authored blanks in a refused ANSI crop",
     CAPTURE(frame);
     const bool narrow = partial(frame);
     const bool moved = narrow && scenario == Scenario::Moved;
-    const Rect viewport = narrow ? Rect{moved ? left + 2 : left, row, 1, 1}
-                                 : full;
+    const Rect viewport =
+        narrow ? Rect{moved ? left + 2 : left, row, 1, 1} : full;
     slot.region = moved ? Rect{0, 0, 3, 1} : producer;
     app.sink.refuse = frame == 2 && scenario == Scenario::SinkRefused;
     screen.write_text(left - 1, row, "S", Rgb{}, Rgb{});
@@ -2771,7 +2831,8 @@ TEST_CASE("ScrollView erases authored blanks in a refused ANSI crop",
 
     if (narrow) screen.at(viewport.x, row) = Cell{};
     if (narrow && scenario == Scenario::Styled)
-      screen.write_text(right, row, "N", neighbor_fg, neighbor_bg, neighbor_attrs);
+      screen.write_text(right, row, "N", neighbor_fg, neighbor_bg,
+                        neighbor_attrs);
     const Cell neighbor = std::as_const(screen).at(right, row);
     app.collect(app.outer);
     if (narrow) {
@@ -2840,7 +2901,8 @@ TEST_CASE("ScrollView erases authored blanks in a refused ANSI crop",
     using Submission = std::pair<Rect, std::uint64_t>;
     const std::size_t borrows = frame >= 5 ? 2 : 1;
     CHECK(leaf.encoded_borrows == std::vector<Rect>(borrows, producer));
-    CHECK(leaf.borrows == std::vector<RasterBorrow>(borrows, {producer, {2, 2}}));
+    CHECK(leaf.borrows ==
+          std::vector<RasterBorrow>(borrows, {producer, {2, 2}}));
     CHECK(leaf.submissions == std::vector<Submission>{{producer, 7}});
     if (scenario == Scenario::Covered) {
       CHECK(control.borrows == std::vector<RasterBorrow>{{overlap, {1, 2}}});
@@ -2849,8 +2911,8 @@ TEST_CASE("ScrollView erases authored blanks in a refused ANSI crop",
   });
   app.run(scenario == Scenario::Covered ? 5 : 7, std::move(ansi));
 
-  const bool extra_error = scenario == Scenario::RefusedOverlap ||
-                           scenario == Scenario::SinkRefused;
+  const bool extra_error =
+      scenario == Scenario::RefusedOverlap || scenario == Scenario::SinkRefused;
   REQUIRE(app.errors.size() == (extra_error ? 2u : 1u));
   CHECK(app.errors[0].severity == Severity::Warning);
   CHECK(app.errors[0].source == "app");
@@ -2859,7 +2921,8 @@ TEST_CASE("ScrollView erases authored blanks in a refused ANSI crop",
   if (scenario == Scenario::RefusedOverlap) {
     CHECK(app.errors[1].severity == Severity::Warning);
     CHECK(app.errors[1].source == "ansi_rgb");
-    CHECK(app.errors[1].message == "draw_image: ansi_rgb refuses translucent RGBA");
+    CHECK(app.errors[1].message ==
+          "draw_image: ansi_rgb refuses translucent RGBA");
     CHECK(control.submissions.empty());
   } else if (scenario == Scenario::SinkRefused) {
     CHECK(app.errors[1].severity == Severity::Warning);
@@ -2870,9 +2933,20 @@ TEST_CASE("ScrollView erases authored blanks in a refused ANSI crop",
 
 TEST_CASE("ScrollView pin refusal respects physical text and grid replacement",
           "[scrollview][pixels][scrollview-paint-cutoff]") {
-  enum class Paint { Text, Clipped, Copy, Move, Detached, SelfCopy, Later, Clear, Fill };
+  enum class Paint {
+    Text,
+    Clipped,
+    Copy,
+    Move,
+    Detached,
+    SelfCopy,
+    Later,
+    Clear,
+    Fill
+  };
   auto paint = Paint::Text;
-  SECTION("text followed by a default cell") {}
+  SECTION("text followed by a default cell") {
+  }
   SECTION("clipped styled text and wide graphemes affect only painted cells") {
     paint = Paint::Clipped;
   }
@@ -2949,7 +3023,8 @@ TEST_CASE("ScrollView pin refusal respects physical text and grid replacement",
         REQUIRE(screen.text_at(1, 0) == wide);
         REQUIRE(screen.text_at(2, 0) == continuation);
         REQUIRE(screen.text_at(3, 0) == "S");
-        for (int x = 0; x < 4; ++x) screen.at(x, 0) = blank;
+        for (int x = 0; x < 4; ++x)
+          screen.at(x, 0) = blank;
         REQUIRE(screen.write_text(11, 0, wide, Rgb{}, Rgb{}) == 1);
         REQUIRE(screen.text_at(11, 0) == " ");
         screen.at(11, 0) = blank;
@@ -2971,9 +3046,7 @@ TEST_CASE("ScrollView pin refusal respects physical text and grid replacement",
         REQUIRE(screen.write_text(-2, 0, "S", Rgb{}, Rgb{}) == 0);
         break;
       }
-      case Paint::Clear:
-        screen.clear();
-        break;
+      case Paint::Clear: screen.clear(); break;
       case Paint::Fill:
         screen.fill_rect(1, 0, 1, 1, blank.fg, blank.bg, blank.attrs);
         break;
@@ -3033,9 +3106,14 @@ TEST_CASE("ScrollView retires a refused ANSI crop after a physical clear",
           "[scrollview][pixels][ansi-raster-retirement][ansi-late-crop]") {
   enum class Scenario { Default, Styled, Moved, SinkRefused };
   auto scenario = Scenario::Default;
-  SECTION("the vacated neighbor is blank") {}
-  SECTION("the vacated neighbor is repainted") { scenario = Scenario::Styled; }
-  SECTION("the refused crop moved") { scenario = Scenario::Moved; }
+  SECTION("the vacated neighbor is blank") {
+  }
+  SECTION("the vacated neighbor is repainted") {
+    scenario = Scenario::Styled;
+  }
+  SECTION("the refused crop moved") {
+    scenario = Scenario::Moved;
+  }
   SECTION("the attempted erase is refused by the sink") {
     scenario = Scenario::SinkRefused;
   }
@@ -3057,15 +3135,15 @@ TEST_CASE("ScrollView retires a refused ANSI crop after a physical clear",
   REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&slot, producer}}));
   auto ansi = std::make_unique<AnsiRgbDriver>();
   REQUIRE(ansi->supports_image_placement(leaf.placement));
-  REQUIRE_FALSE(ansi->supports_image_placement(
-      {.source = PixelRect{0, 0, 1, 1}}));
+  REQUIRE_FALSE(
+      ansi->supports_image_placement({.source = PixelRect{0, 0, 1, 1}}));
 
   app.paint = [&](Screen& screen, int frame) {
     CAPTURE(frame);
     const bool narrow = narrowed(frame);
-    const Rect viewport = narrow
-        ? Rect{scenario == Scenario::Moved ? left + 3 : left, row, 1, 1}
-        : full;
+    const Rect viewport =
+        narrow ? Rect{scenario == Scenario::Moved ? left + 3 : left, row, 1, 1}
+               : full;
     app.sink.refuse = frame == 2 && scenario == Scenario::SinkRefused;
     app.outer.set_geometry(viewport);
     app.outer.draw(screen);
@@ -3178,11 +3256,20 @@ struct AnsiReplacementLeaf final : Widget {
 
 } // namespace
 
-TEST_CASE("ScrollView retires an accepted ANSI raster when its replacement refuses",
-          "[scrollview][pixels][ansi-raster-retirement][ansi-sync-refusal]") {
-  enum class Scenario { Clear, Authored, SinkRefused, Retained, Submitted, Exact };
+TEST_CASE(
+    "ScrollView retires an accepted ANSI raster when its replacement refuses",
+    "[scrollview][pixels][ansi-raster-retirement][ansi-sync-refusal]") {
+  enum class Scenario {
+    Clear,
+    Authored,
+    SinkRefused,
+    Retained,
+    Submitted,
+    Exact
+  };
   auto scenario = Scenario::Clear;
-  SECTION("the physical fallback is blank") {}
+  SECTION("the physical fallback is blank") {
+  }
   SECTION("Q survives when the application keeps it") {
     scenario = Scenario::Authored;
   }
@@ -3208,8 +3295,8 @@ TEST_CASE("ScrollView retires an accepted ANSI raster when its replacement refus
   const bool covered = scenario == Scenario::Retained ||
                        scenario == Scenario::Submitted || exact;
   const Rect control_region = exact ? viewport : overlap;
-  const bool recover = scenario == Scenario::Clear ||
-                       scenario == Scenario::SinkRefused;
+  const bool recover =
+      scenario == Scenario::Clear || scenario == Scenario::SinkRefused;
   const int drain_frame = authored ? 3 : recover ? 6 : 4;
 
   AnsiReplacementLeaf leaf;
@@ -3268,7 +3355,8 @@ TEST_CASE("ScrollView retires an accepted ANSI raster when its replacement refus
     const bool rejected_raster = frame >= 2 && frame < 4;
     for (int x = viewport.x; x <= overlap.x; ++x) {
       CAPTURE(x);
-      const bool control_covers = x == control_region.x && covered &&
+      const bool control_covers =
+          x == control_region.x && covered &&
           (scenario == Scenario::Retained || rejected_raster);
       const auto& cell = attempted.at(x, viewport.y);
       if (!rejected_raster || control_covers) {
@@ -3292,19 +3380,24 @@ TEST_CASE("ScrollView retires an accepted ANSI raster when its replacement refus
   REQUIRE(app.errors.size() == (sink_refused ? 2u : 1u));
   CHECK(app.errors[0].severity == Severity::Warning);
   CHECK(app.errors[0].source == "ansi_rgb");
-  CHECK(app.errors[0].message == "draw_image: ansi_rgb refuses translucent RGBA");
+  CHECK(app.errors[0].message ==
+        "draw_image: ansi_rgb refuses translucent RGBA");
   if (sink_refused) CHECK(app.errors[1].source == "sink");
   using Borrow = std::pair<Rect, Extent>;
   using Submission = std::pair<Rect, std::uint64_t>;
-  CHECK(leaf.borrows ==
-        std::vector<Borrow>(authored ? 2 : recover ? 4 : 3, {producer, {2, 2}}));
+  CHECK(leaf.borrows == std::vector<Borrow>(authored  ? 2
+                                            : recover ? 4
+                                                      : 3,
+                                            {producer, {2, 2}}));
   if (recover)
-    CHECK(leaf.submissions == std::vector<Submission>{{producer, 7},
-                                                     {producer, 9}});
+    CHECK(leaf.submissions ==
+          std::vector<Submission>{{producer, 7}, {producer, 9}});
   if (covered) {
     const Extent preferred{control_region.w, 2};
-    CHECK(app.control.borrows == std::vector<Borrow>{{control_region, preferred}});
-    CHECK(app.control.submissions == std::vector<Submission>{{control_region, 7}});
+    CHECK(app.control.borrows ==
+          std::vector<Borrow>{{control_region, preferred}});
+    CHECK(app.control.submissions ==
+          std::vector<Submission>{{control_region, 7}});
   }
 }
 
@@ -3367,8 +3460,9 @@ auto coverage_frame(ScrollPixelApp& app, tfsupport::TerminalGrid& grid,
   return wire;
 }
 
-auto check_ansi_authored(const Screen& screen, const tfsupport::TerminalGrid& grid,
-                         int x, std::string_view text) -> void {
+auto check_ansi_authored(const Screen& screen,
+                         const tfsupport::TerminalGrid& grid, int x,
+                         std::string_view text) -> void {
   const auto& cell = grid.at(x, 1);
   CHECK(screen.text_at(x, 1) == text);
   CHECK(cell.text == text);
@@ -3406,7 +3500,8 @@ TEST_CASE("ScrollView reconciles the accepted ANSI footprint after final paint",
           "[scrollview][pixels][ansi-accepted-footprint]") {
   enum class Transition { Styled, ChangedText, Unsupported, Move };
   auto transition = Transition::Styled;
-  SECTION("an unchanged styled cell was hidden by the raster") {}
+  SECTION("an unchanged styled cell was hidden by the raster") {
+  }
   SECTION("changed styled text is emitted by the normal diff") {
     transition = Transition::ChangedText;
   }
@@ -3422,21 +3517,25 @@ TEST_CASE("ScrollView reconciles the accepted ANSI footprint after final paint",
   const bool styled = !moves && !unsupported;
   AnsiCoverageLeaf leaf(tfsupport::solid(2, 2, Pixel{12, 34, 56, 255}));
   ScrollPixelApp app;
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&leaf, ansi_producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&leaf, ansi_producer}}));
   const Screen* final = nullptr;
   app.paint = [&](Screen& screen, int frame) {
     final = &screen;
-    const Rect view = frame == 0 ? ansi_full
-        : moves ? Rect{3, 1, 2, 1}
-        : unsupported ? ansi_full : Rect{2, 1, 1, 1};
-    if (unsupported && frame == 1) leaf.placement.source = PixelRect{0, 0, 1, 1};
+    const Rect view = frame == 0    ? ansi_full
+                      : moves       ? Rect{3, 1, 2, 1}
+                      : unsupported ? ansi_full
+                                    : Rect{2, 1, 1, 1};
+    if (unsupported && frame == 1)
+      leaf.placement.source = PixelRect{0, 0, 1, 1};
     app.outer.set_geometry(view);
     app.outer.draw(screen);
     REQUIRE(leaf.rect() == ansi_producer);
     app.collect(app.outer);
     if (frame != 0) screen.clear();
     if (styled) {
-      const auto text = frame != 0 && transition == Transition::ChangedText ? "T" : "S";
+      const auto text =
+          frame != 0 && transition == Transition::ChangedText ? "T" : "S";
       screen.write_text(2, 1, text, ansi_fg, ansi_bg, ansi_style);
     }
   };
@@ -3485,7 +3584,8 @@ TEST_CASE("ScrollView repairs fallback against actual ANSI overlap",
   SECTION("an ordinary Exact raster paints less than its destination") {
     wide_exact = true;
   }
-  SECTION("a destination matching the Exact footprint permits repair") {}
+  SECTION("a destination matching the Exact footprint permits repair") {
+  }
   const Rect ordinary = wide_exact ? ansi_full : Rect{2, 1, 1, 1};
   AnsiCoverageLeaf lower(tfsupport::solid(1, 2, Pixel{29, 137, 211, 255}));
   AnsiCoverageLeaf upper(tfsupport::solid(2, 2, Pixel{12, 34, 56, 255}));
@@ -3494,7 +3594,8 @@ TEST_CASE("ScrollView repairs fallback against actual ANSI overlap",
   lower.state.mode = PixelRegionMode::Immediate;
   ScrollPixelApp app;
   app.outer.set_geometry(ansi_full);
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&upper, ansi_producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&upper, ansi_producer}}));
   const Screen* final = nullptr;
   app.paint = [&](Screen& screen, int frame) {
     final = &screen;
@@ -3531,16 +3632,19 @@ TEST_CASE("ScrollView repairs fallback against actual ANSI overlap",
   CHECK(app.errors.front().source == "ansi_rgb");
 }
 
-TEST_CASE("ScrollView retries a refused clean ANSI recovery without acknowledging content",
+TEST_CASE("ScrollView retries a refused clean ANSI recovery without "
+          "acknowledging content",
           "[scrollview][pixels][ansi-accepted-recovery]") {
   bool sink_refusal = true;
-  SECTION("a refused write leaves the accepted cleanup in place") {}
+  SECTION("a refused write leaves the accepted cleanup in place") {
+  }
   SECTION("accepting the first clean recovery needs no retry") {
     sink_refusal = false;
   }
   AnsiCoverageLeaf leaf(tfsupport::solid(2, 2, Pixel{12, 34, 56, 255}));
   ScrollPixelApp app;
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&leaf, ansi_producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&leaf, ansi_producer}}));
   const Screen* final = nullptr;
   app.paint = [&](Screen& screen, int frame) {
     final = &screen;
@@ -3571,7 +3675,9 @@ TEST_CASE("ScrollView retries a refused clean ANSI recovery without acknowledgin
       check_ansi_raster(attempted, 3);
     }
     if (frame == 4 || (!sink_refusal && frame == 3)) CHECK(wire.empty());
-    CHECK(leaf.borrows.size() == (frame < 2 ? 1u : sink_refusal && frame >= 3 ? 3u : 2u));
+    CHECK(leaf.borrows.size() == (frame < 2                    ? 1u
+                                  : sink_refusal && frame >= 3 ? 3u
+                                                               : 2u));
     CHECK(leaf.acknowledgements ==
           std::vector<std::pair<Rect, std::uint64_t>>{{ansi_producer, 7}});
     CHECK_FALSE(leaf.state.content_dirty);
@@ -3584,7 +3690,8 @@ TEST_CASE("ScrollView retries a refused clean ANSI recovery without acknowledgin
 }
 #include <catch2/generators/catch_generators.hpp>
 
-TEST_CASE("ScrollView restores a retained ANSI raster after the covering writer retires",
+TEST_CASE("ScrollView restores a retained ANSI raster after the covering "
+          "writer retires",
           "[scrollview][pixels][ansi-owner-retirement]") {
   const auto column = GENERATE(2, 3);
   const bool upper_last = GENERATE(false, true);
@@ -3597,7 +3704,8 @@ TEST_CASE("ScrollView restores a retained ANSI raster after the covering writer 
   lower.placement.fit = PlacementFit::Exact;
   ScrollPixelApp app;
   app.outer.set_geometry(ansi_full);
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&upper, ansi_producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&upper, ansi_producer}}));
   const Screen* final = nullptr;
   std::size_t borrows_before_stable = 0;
   app.paint = [&](Screen& screen, int frame) {
@@ -3658,13 +3766,15 @@ TEST_CASE("ScrollView ANSI exit reconciles its accepted footprint",
   CAPTURE(offscreen, refuse_write);
   AnsiCoverageLeaf leaf(tfsupport::solid(2, 2, Pixel{12, 34, 56, 255}));
   ScrollPixelApp app;
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&leaf, ansi_producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&leaf, ansi_producer}}));
   const Screen* final = nullptr;
   app.paint = [&](Screen& screen, int frame) {
     final = &screen;
     const bool exits = frame == 1 || frame == 2;
     app.sink.refuse = refuse_write && frame == 1;
-    leaf.placement.fit = !offscreen && exits ? PlacementFit::Exact : PlacementFit::Stretch;
+    leaf.placement.fit =
+        !offscreen && exits ? PlacementFit::Exact : PlacementFit::Stretch;
     app.outer.set_geometry(offscreen && exits ? Rect{12, 1, 2, 1} : ansi_full);
     app.outer.draw(screen);
     app.collect(app.outer);
@@ -3697,16 +3807,19 @@ TEST_CASE("ScrollView ANSI exit reconciles its accepted footprint",
   if (!offscreen) {
     REQUIRE_FALSE(app.errors.empty());
     CHECK(app.errors.front().message ==
-          "ScrollView pixel region: Exact coverage requires measured driver cell geometry");
+          "ScrollView pixel region: Exact coverage requires measured driver "
+          "cell geometry");
   }
 }
 
-TEST_CASE("ScrollView restores a clean ANSI raster overwritten by the cell diff",
-          "[scrollview][pixels][ansi-owner-cell-diff]") {
+TEST_CASE(
+    "ScrollView restores a clean ANSI raster overwritten by the cell diff",
+    "[scrollview][pixels][ansi-owner-cell-diff]") {
   AnsiCoverageLeaf leaf(tfsupport::solid(2, 2, Pixel{12, 34, 56, 255}));
   ScrollPixelApp app;
   app.outer.set_geometry(ansi_full);
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&leaf, ansi_producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&leaf, ansi_producer}}));
   app.paint = [&](Screen& screen, int frame) {
     app.outer.draw(screen);
     app.collect(app.outer);
@@ -3740,7 +3853,8 @@ TEST_CASE("ScrollView movement repaints only newly exposed ANSI runs",
   PixelLeaf lower;
   lower.art = Image{3, 2, {blue, green, red, blue, green, red}};
   lower.opaque = encoded;
-  lower.opaque_art = {ImageFormat::Rgba32, std::as_bytes(lower.art.pixels()), {3, 2}};
+  lower.opaque_art = {
+      ImageFormat::Rgba32, std::as_bytes(lower.art.pixels()), {3, 2}};
   AnsiCoverageLeaf upper(tfsupport::solid(3, 2, Pixel{12, 34, 56, 255}));
   AnsiCoverageLeaf cap(tfsupport::solid(1, 2, Pixel{216, 171, 43, 255}));
   lower.set_geometry(lower_rect);
@@ -3768,7 +3882,8 @@ TEST_CASE("ScrollView movement repaints only newly exposed ANSI runs",
     check_ansi_raster(grid, 3, frame == 0 ? 0x0c2238 : 0x1d89d3);
     check_ansi_raster(grid, 5, frame == 0 ? 0x0c2238 : 0xae2b26);
     if (frame > 0)
-      for (int x = 6; x <= 8; ++x) check_ansi_raster(grid, x);
+      for (int x = 6; x <= 8; ++x)
+        check_ansi_raster(grid, x);
     if (frame == 1) {
       std::size_t blocks = 0;
       for (auto at = wire.find(ansi_block); at != std::string::npos;
@@ -3797,7 +3912,8 @@ namespace {
 constexpr std::string_view coverage_wide = "界";
 
 auto wide_coverage_frame(ScrollPixelApp& app, tfsupport::TerminalGrid& grid,
-                         const FrameObservation& observed) -> const std::string& {
+                         const FrameObservation& observed)
+    -> const std::string& {
   REQUIRE(app.sink.writes.size() == static_cast<std::size_t>(app.frame));
   REQUIRE(observed.output_accepted);
   REQUIRE(app.sink.accepted.back());
@@ -3854,7 +3970,8 @@ TEST_CASE("ScrollView clears a vacated ANSI half-block at a wide glyph edge",
   const int direction = GENERATE(-1, 1);
   AnsiCoverageLeaf leaf(tfsupport::solid(2, 2, Pixel{12, 34, 56, 255}));
   ScrollPixelApp app;
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&leaf, ansi_producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&leaf, ansi_producer}}));
   const Screen* final = nullptr;
   app.paint = [&](Screen& screen, int frame) {
     final = &screen;
@@ -3900,7 +4017,8 @@ TEST_CASE("ScrollView clears a vacated ANSI half-block at a wide glyph edge",
   CHECK(app.errors.empty());
 }
 
-TEST_CASE("ScrollView restores its authored cells when retained ANSI repair has no pixels",
+TEST_CASE("ScrollView restores its authored cells when retained ANSI repair "
+          "has no pixels",
           "[scrollview][pixels][ansi-repair-unavailable]") {
   const bool refuse_writes = GENERATE(false, true);
   constexpr Rect slot{0, 0, 1, 1};
@@ -3953,9 +4071,10 @@ TEST_CASE("ScrollView restores its authored cells when retained ANSI repair has 
     const int expected_borrows = frame < 5 ? frame + 1 : refuse_writes ? 6 : 5;
     CHECK(lower_leaf.borrows == expected_borrows);
     CHECK(lower_leaf.acknowledgements == 1);
-    const auto warnings = std::ranges::count_if(app.errors, [](const ErrorEvent& error) {
-      return error.source != "sink" && error.severity == Severity::Warning;
-    });
+    const auto warnings =
+        std::ranges::count_if(app.errors, [](const ErrorEvent& error) {
+          return error.source != "sink" && error.severity == Severity::Warning;
+        });
     CHECK(warnings == (frame >= 2 ? 1 : 0));
   });
   app.run(7, std::make_unique<AnsiRgbDriver>());
@@ -3969,13 +4088,15 @@ TEST_CASE("ScrollView compares measured ANSI Exact coverage before borrowing",
   leaf.placement.fit = PlacementFit::Exact;
   ScrollPixelApp app;
   app.outer.set_geometry(ansi_full);
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&leaf, ansi_producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&leaf, ansi_producer}}));
   const Screen* final = nullptr;
   app.paint = [&](Screen& screen, int frame) {
     final = &screen;
     app.outer.draw(screen);
     app.collect(app.outer);
-    if (damaged && frame == 0) screen.write_text(2, 1, "D", ansi_fg, ansi_bg, ansi_style);
+    if (damaged && frame == 0)
+      screen.write_text(2, 1, "D", ansi_fg, ansi_bg, ansi_style);
   };
   tfsupport::TerminalGrid grid(12, 8);
   app.set_frame_observer([&](const FrameObservation& observed) {
@@ -3996,8 +4117,9 @@ TEST_CASE("ScrollView compares measured ANSI Exact coverage before borrowing",
   CHECK(app.errors.empty());
 }
 
-TEST_CASE("ScrollView retries the upper ordinary ANSI writer after lower recovery",
-          "[scrollview][pixels][ansi-retry-order]") {
+TEST_CASE(
+    "ScrollView retries the upper ordinary ANSI writer after lower recovery",
+    "[scrollview][pixels][ansi-retry-order]") {
   constexpr Rect cell{2, 1, 1, 1};
   constexpr Rect slot{0, 0, 1, 1};
   constexpr int a_color = 0x194271;
@@ -4027,23 +4149,30 @@ TEST_CASE("ScrollView retries the upper ordinary ANSI writer after lower recover
     const int frame = app.frame - 1;
     CAPTURE(frame);
     const auto& wire = coverage_frame(app, grid, observed);
-    check_ansi_raster(grid, cell.x, frame == 0 ? c_color : frame == 1 ? a_color : b_color);
+    check_ansi_raster(grid, cell.x,
+                      frame == 0   ? c_color
+                      : frame == 1 ? a_color
+                                   : b_color);
     CHECK(a.borrows.size() == (frame == 0 ? 1u : 2u));
     CHECK(b.borrows == std::min(frame + 1, 3));
-    CHECK(a.acknowledgements == std::vector<std::pair<Rect, std::uint64_t>>{{cell, 7}});
+    CHECK(a.acknowledgements ==
+          std::vector<std::pair<Rect, std::uint64_t>>{{cell, 7}});
     CHECK(b.acknowledgements == 1);
-    CHECK(c.acknowledgements == std::vector<std::pair<Rect, std::uint64_t>>{{slot, 7}});
+    CHECK(c.acknowledgements ==
+          std::vector<std::pair<Rect, std::uint64_t>>{{slot, 7}});
     if (frame == 3) CHECK(wire.empty());
   });
   app.run(4, std::make_unique<AnsiRgbDriver>());
 }
 
-TEST_CASE("ScrollView repairs an ordinary ANSI raster erased by a refused speculative blank",
+TEST_CASE("ScrollView repairs an ordinary ANSI raster erased by a refused "
+          "speculative blank",
           "[scrollview][pixels][ansi-speculative-damage]") {
   const bool refuse = GENERATE(false, true);
   enum class Scenario { Damage, NoOrdinary, EqualShadow, Repaint };
   Scenario scenario = Scenario::Damage;
-  SECTION("the speculative blank erases an ordinary raster") {}
+  SECTION("the speculative blank erases an ordinary raster") {
+  }
   SECTION("without an ordinary raster the original fallback is restored") {
     scenario = Scenario::NoOrdinary;
   }
@@ -4061,7 +4190,8 @@ TEST_CASE("ScrollView repairs an ordinary ANSI raster erased by a refused specul
   lower.set_geometry(cell);
   upper.state.content_revision = 8;
   ScrollPixelApp app;
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&upper, ansi_producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&upper, ansi_producer}}));
   const Screen* projected = nullptr;
   app.paint = [&](Screen& screen, int frame) {
     projected = &screen;
@@ -4070,9 +4200,9 @@ TEST_CASE("ScrollView repairs an ordinary ANSI raster erased by a refused specul
       lower.draw(screen);
       app.collect(lower);
     }
-    app.outer.set_geometry(frame == 0
-        ? Rect{scenario == Scenario::EqualShadow ? 3 : 2, 1, 1, 1}
-        : ansi_full);
+    app.outer.set_geometry(
+        frame == 0 ? Rect{scenario == Scenario::EqualShadow ? 3 : 2, 1, 1, 1}
+                   : ansi_full);
     app.outer.draw(screen);
     app.collect(app.outer);
     if (frame > 0) {
@@ -4148,8 +4278,10 @@ TEST_CASE("ScrollView repairs an ordinary ANSI raster erased by a refused specul
       return;
     }
 
-    if (rejected) attempted.feed(wire);
-    else attempted = grid;
+    if (rejected)
+      attempted.feed(wire);
+    else
+      attempted = grid;
     if (frame == 0) {
       CHECK(projected->text_at(2, 1) ==
             (scenario == Scenario::EqualShadow ? "" : "Q"));
@@ -4171,13 +4303,15 @@ TEST_CASE("ScrollView repairs an ordinary ANSI raster erased by a refused specul
     }
     if (ordinary) check_ansi_raster(grid, 2, ordinary_color);
     if (frame == 0 || rejected)
-      CHECK(grid.at(3, 1).text == (scenario == Scenario::EqualShadow ? "Q" : " "));
+      CHECK(grid.at(3, 1).text ==
+            (scenario == Scenario::EqualShadow ? "Q" : " "));
     CHECK(upper.acknowledgements.empty());
   });
   app.run(4, std::make_unique<AnsiRgbDriver>());
 }
 
-TEST_CASE("ScrollView keeps measured ANSI Exact placement through a local counter-move",
+TEST_CASE("ScrollView keeps measured ANSI Exact placement through a local "
+          "counter-move",
           "[scrollview][pixels][ansi-exact-counter-move]") {
   AnsiScrollSlot slot;
   auto& leaf = slot.leaf;
@@ -4208,9 +4342,11 @@ TEST_CASE("ScrollView keeps measured ANSI Exact placement through a local counte
     CHECK(grid.at(4, 1).text == "Q");
     CHECK(grid.at(2, 1).text == " ");
     CHECK(grid.at(5, 1).text == " ");
-    CHECK(leaf.borrows == std::vector<std::pair<Rect, Extent>>{{before, {2, 2}}});
+    CHECK(leaf.borrows ==
+          std::vector<std::pair<Rect, Extent>>{{before, {2, 2}}});
     CHECK(leaf.encoded_borrows == std::vector<Rect>{before});
-    CHECK(leaf.submissions == std::vector<std::pair<Rect, std::uint64_t>>{{before, 7}});
+    CHECK(leaf.submissions ==
+          std::vector<std::pair<Rect, std::uint64_t>>{{before, 7}});
     if (frame > 0) CHECK(wire.empty());
   });
   auto driver = std::make_unique<AnsiRgbDriver>();
@@ -4219,8 +4355,9 @@ TEST_CASE("ScrollView keeps measured ANSI Exact placement through a local counte
   CHECK(app.errors.empty());
 }
 
-TEST_CASE("ScrollView retains ordinary ANSI ownership across an unsupported crop",
-          "[scrollview][pixels][ansi-crop-handoff]") {
+TEST_CASE(
+    "ScrollView retains ordinary ANSI ownership across an unsupported crop",
+    "[scrollview][pixels][ansi-crop-handoff]") {
   const bool refuse = GENERATE(false, true);
   constexpr Rect cell{2, 1, 1, 1};
   constexpr int a_color = 0x194271;
@@ -4285,13 +4422,14 @@ TEST_CASE("ScrollView retains ordinary ANSI ownership across an unsupported crop
   });
   app.run(7, std::make_unique<AnsiRgbDriver>());
   CHECK(std::ranges::count_if(app.errors, [](const ErrorEvent& error) {
-    return error.severity == Severity::Warning && error.source == "sink" &&
-           error.message == "refused";
-  }) == (refuse ? 1 : 0));
+          return error.severity == Severity::Warning &&
+                 error.source == "sink" && error.message == "refused";
+        }) == (refuse ? 1 : 0));
   CHECK(std::ranges::count_if(app.errors, [](const ErrorEvent& error) {
-    return error.severity == Severity::Warning && error.source == "app" &&
-           error.message == "ScrollView pixel region: driver cannot honour the image placement";
-  }) == 1);
+          return error.severity == Severity::Warning && error.source == "app" &&
+                 error.message == "ScrollView pixel region: driver cannot "
+                                  "honour the image placement";
+        }) == 1);
 }
 
 namespace {
@@ -4348,7 +4486,8 @@ struct ExactHandoffSlot final : Widget {
 
 } // namespace
 
-TEST_CASE("ScrollView records a validated ANSI Exact declaration with unchanged placement",
+TEST_CASE("ScrollView records a validated ANSI Exact declaration with "
+          "unchanged placement",
           "[scrollview][pixels][ansi-exact-declaration]") {
   constexpr Rect before{1, 0, 2, 1};
   constexpr Rect after{0, 0, 3, 1};
@@ -4361,8 +4500,8 @@ TEST_CASE("ScrollView records a validated ANSI Exact declaration with unchanged 
     app.outer.set_geometry({frame == 0 ? 2 : 3, 1, 3, 1});
     leaf.available = frame != 4;
     if (frame == 5 || frame == 7) {
-      leaf.art = tfsupport::solid(frame == 5 ? 1 : 2, 2,
-                                 Pixel{25, 66, 113, 255});
+      leaf.art =
+          tfsupport::solid(frame == 5 ? 1 : 2, 2, Pixel{25, 66, 113, 255});
       leaf.state = {PixelRegionMode::Persistent, true,
                     static_cast<std::uint64_t>(frame == 5 ? 8 : 9)};
     }
@@ -4381,8 +4520,10 @@ TEST_CASE("ScrollView records a validated ANSI Exact declaration with unchanged 
     CAPTURE(frame);
     const auto& wire = coverage_frame(app, grid, observed);
     check_ansi_raster(grid, 3, frame < 5 ? 0x0c2238 : 0x194271);
-    if (frame >= 7) check_ansi_raster(grid, 4, 0x194271);
-    else CHECK(grid.at(4, 1).text == "Q");
+    if (frame >= 7)
+      check_ansi_raster(grid, 4, 0x194271);
+    else
+      CHECK(grid.at(4, 1).text == "Q");
     CHECK(grid.at(5, 1).text == (frame == 0 ? " " : "Q"));
     if (frame == 0) {
       expected_borrows.emplace_back(before, Extent{2, 2});
@@ -4448,10 +4589,11 @@ TEST_CASE("ScrollView reports each ordinary ANSI replay outage once",
     CHECK(a.acknowledgements ==
           std::vector<std::pair<Rect, std::uint64_t>>{{cell, 7}});
     CHECK(b.acknowledgements == 1);
-    const auto warnings = std::ranges::count_if(app.errors, [](const ErrorEvent& error) {
-      return error.severity == Severity::Warning && error.source == "app" &&
-             error.message == "pixel region: ANSI repair payload changed";
-    });
+    const auto warnings =
+        std::ranges::count_if(app.errors, [](const ErrorEvent& error) {
+          return error.severity == Severity::Warning && error.source == "app" &&
+                 error.message == "pixel region: ANSI repair payload changed";
+        });
     CHECK(warnings == (frame < 2 ? 0 : frame >= 7 && !demand ? 2 : 1));
     if (frame == 2 || frame == 3 || (!demand && (frame == 7 || frame == 9)))
       CHECK(wire.empty());
@@ -4463,8 +4605,9 @@ TEST_CASE("ScrollView reports each ordinary ANSI replay outage once",
   CHECK(b.borrows == (demand ? 3 : 8));
 }
 
-TEST_CASE("ScrollView tracks ordinary ANSI coverage arriving after an uncovered crop",
-          "[scrollview][pixels][ansi-coverage-gap]") {
+TEST_CASE(
+    "ScrollView tracks ordinary ANSI coverage arriving after an uncovered crop",
+    "[scrollview][pixels][ansi-coverage-gap]") {
   enum class Arrival { Accepted, RefusedThenRetried, RefusedThenOmitted, None };
   const auto arrival = GENERATE(Arrival::Accepted, Arrival::RefusedThenRetried,
                                 Arrival::RefusedThenOmitted, Arrival::None);
@@ -4472,8 +4615,8 @@ TEST_CASE("ScrollView tracks ordinary ANSI coverage arriving after an uncovered 
   constexpr int b_color = 0x1d89d3;
   const bool reject = arrival == Arrival::RefusedThenRetried ||
                       arrival == Arrival::RefusedThenOmitted;
-  const bool live_b = arrival == Arrival::Accepted ||
-                      arrival == Arrival::RefusedThenRetried;
+  const bool live_b =
+      arrival == Arrival::Accepted || arrival == Arrival::RefusedThenRetried;
   AnsiCoverageLeaf b(tfsupport::solid(1, 2, Pixel{29, 137, 211, 255}));
   AnsiCoverageLeaf c(tfsupport::solid(2, 2, Pixel{12, 34, 56, 255}));
   b.set_geometry(cell);
@@ -4557,18 +4700,19 @@ TEST_CASE("ScrollView tracks ordinary ANSI coverage arriving after an uncovered 
   if (live_b) CHECK(b.acknowledgements == std::vector<Submission>{{cell, 7}});
   CHECK(app.errors.size() == (reject ? 2u : 1u));
   CHECK(std::ranges::count_if(app.errors, [](const ErrorEvent& error) {
-    return error.severity == Severity::Warning && error.source == "app" &&
-           error.message ==
-               "ScrollView pixel region: driver cannot honour the image placement";
-  }) == 1);
+          return error.severity == Severity::Warning && error.source == "app" &&
+                 error.message == "ScrollView pixel region: driver cannot "
+                                  "honour the image placement";
+        }) == 1);
   CHECK(std::ranges::count_if(app.errors, [](const ErrorEvent& error) {
-    return error.severity == Severity::Warning && error.source == "sink" &&
-           error.message == "refused";
-  }) == (reject ? 1 : 0));
+          return error.severity == Severity::Warning &&
+                 error.source == "sink" && error.message == "refused";
+        }) == (reject ? 1 : 0));
 }
 
-TEST_CASE("ScrollView distinguishes unavailable ANSI replay from translucent updates",
-          "[scrollview][pixels][ansi-viewport-failure-cause]") {
+TEST_CASE(
+    "ScrollView distinguishes unavailable ANSI replay from translucent updates",
+    "[scrollview][pixels][ansi-viewport-failure-cause]") {
   constexpr Rect cell{2, 1, 1, 1};
   constexpr Rect slot{0, 0, 1, 1};
   ExactHandoffLeaf lower;
@@ -4627,15 +4771,19 @@ TEST_CASE("ScrollView distinguishes unavailable ANSI replay from translucent upd
     CHECK(lower.acknowledgements == acknowledgements);
     CHECK(lower.state.content_dirty ==
           (frame == 3 || frame == 4 || frame >= 7));
-    CHECK(lower.borrows.size() == static_cast<std::size_t>(frame < 6 ? frame + 1
-                                                                  : frame));
+    CHECK(lower.borrows.size() ==
+          static_cast<std::size_t>(frame < 6 ? frame + 1 : frame));
     // An ErrorEvent queued during drawing is delivered on the next frame.
-    CHECK(warnings("app", "ScrollView pixel region: ANSI repair payload is unavailable") ==
+    CHECK(warnings(
+              "app",
+              "ScrollView pixel region: ANSI repair payload is unavailable") ==
           (frame >= 2 ? 1 : 0));
-    CHECK(warnings("ansi_rgb", "draw_image: ansi_rgb refuses translucent RGBA") ==
-          (frame >= 8 ? 2 : frame >= 4 ? 1 : 0));
-    CHECK(upper.acknowledgements ==
-          std::vector<Submission>{{slot, 7}});
+    CHECK(
+        warnings("ansi_rgb", "draw_image: ansi_rgb refuses translucent RGBA") ==
+        (frame >= 8   ? 2
+         : frame >= 4 ? 1
+                      : 0));
+    CHECK(upper.acknowledgements == std::vector<Submission>{{slot, 7}});
   });
   auto driver = std::make_unique<AnsiRgbDriver>();
   driver->set_cell_pixel_size({1, 2});
@@ -4651,7 +4799,8 @@ namespace {
 constexpr std::string_view placement_refusal =
     "ScrollView pixel region: driver cannot honour the image placement";
 constexpr std::string_view geometry_refusal =
-    "ScrollView pixel region: Exact coverage requires measured driver cell geometry";
+    "ScrollView pixel region: Exact coverage requires measured driver cell "
+    "geometry";
 
 enum class CropExit { Viewport, Ordinary, NoWriter };
 enum class CropPath { Move, Stationary, RefusedMove, Unmeasured };
@@ -4703,14 +4852,13 @@ auto check_crop_display(const tfsupport::TerminalGrid& grid,
         cells[x] = "Q";
         break;
       }
-      case '.':
-        CHECK(grid.at(x, 1).text == " ");
-        break;
+      case '.': CHECK(grid.at(x, 1).text == " "); break;
     }
   }
   cells[8] = {&sentinel, 1};
   std::string row;
-  for (auto cell : cells) row += cell;
+  for (auto cell : cells)
+    row += cell;
   CHECK(grid.row_text(1) == row);
   for (int y = 0; y < 8; ++y)
     if (y != 1) CHECK(grid.row_text(y) == std::string(12, ' '));
@@ -4746,7 +4894,8 @@ auto check_crop_exit(CropPath path, CropExit exit,
       c.state.content_dirty = true;
       c.state.content_revision = 9;
       if (exact)
-        REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&c, one_cell_slot}}));
+        REQUIRE(
+            app.outer.set_items(std::array{ScrollViewItem{&c, one_cell_slot}}));
     }
     if (exact) {
       ansi.set_cell_pixel_size(frame == 0 ? Extent{1, 2} : Extent{});
@@ -4762,7 +4911,9 @@ auto check_crop_exit(CropPath path, CropExit exit,
       app.collect(b);
     }
     if (frame < 5 || exit == CropExit::Ordinary) {
-      app.outer.set_geometry(frame == 0 ? ansi_full : frame < 3 ? left : target);
+      app.outer.set_geometry(frame == 0  ? ansi_full
+                             : frame < 3 ? left
+                                         : target);
       app.outer.draw(screen);
       CHECK(c.rect() == (exact && frame > 0 ? one_cell_slot : ansi_producer));
       app.collect(app.outer);
@@ -4794,7 +4945,8 @@ auto check_crop_exit(CropPath path, CropExit exit,
       if (exit == CropExit::Viewport) {
         CHECK(raster != std::string::npos);
         if (raster != std::string::npos)
-          CHECK(wire.find(ansi_block, raster + ansi_block.size()) == std::string::npos);
+          CHECK(wire.find(ansi_block, raster + ansi_block.size()) ==
+                std::string::npos);
       } else {
         CHECK(raster == std::string::npos);
       }
@@ -4811,8 +4963,10 @@ auto check_crop_exit(CropPath path, CropExit exit,
     CHECK(c.acknowledgements == std::vector<Submission>{{ansi_producer, 7}});
     CHECK(c.state.content_dirty == (frame > 0));
     // Drawing warnings are dispatched at the start of the next frame.
-    check_crop_warnings(app, frame < 2 ? "" : exact ? "G"
-                                                : refuse && frame >= 4 ? "PS" : "P");
+    check_crop_warnings(app, frame < 2              ? ""
+                             : exact                ? "G"
+                             : refuse && frame >= 4 ? "PS"
+                                                    : "P");
   });
   app.run(static_cast<int>(display.size()), std::move(driver));
 }
@@ -4825,14 +4979,16 @@ TEST_CASE("ScrollView moving refused crop preserves the clean ordinary writer",
                   {"CC", "Q.", "B.", ".B", ".B", ".B", ".B"});
 }
 
-TEST_CASE("ScrollView moving refused crop exposes fallback when the ordinary writer exits",
+TEST_CASE("ScrollView moving refused crop exposes fallback when the ordinary "
+          "writer exits",
           "[scrollview][pixels][ansi-move-omit-ordinary]") {
   check_crop_exit(CropPath::Move, CropExit::Ordinary,
                   {"CC", "Q.", "B.", ".B", ".B", ".Q", ".Q"});
 }
 
-TEST_CASE("ScrollView stationary refused crop converges after either writer exits",
-          "[scrollview][pixels][ansi-move-stationary]") {
+TEST_CASE(
+    "ScrollView stationary refused crop converges after either writer exits",
+    "[scrollview][pixels][ansi-move-stationary]") {
   SECTION("omit viewport") {
     check_crop_exit(CropPath::Stationary, CropExit::Viewport,
                     {"CC", "Q.", "B.", "B.", "B.", "B.", "B."});
@@ -4873,8 +5029,9 @@ TEST_CASE("ScrollView unmeasured Exact fallback survives either writer exiting",
   }
 }
 
-TEST_CASE("ScrollView warns when Exact refusal changes between crop and geometry",
-          "[scrollview][pixels][ansi-crop-warning-transition]") {
+TEST_CASE(
+    "ScrollView warns when Exact refusal changes between crop and geometry",
+    "[scrollview][pixels][ansi-crop-warning-transition]") {
   struct Step {
     int width;
     bool measured;
@@ -4882,16 +5039,11 @@ TEST_CASE("ScrollView warns when Exact refusal changes between crop and geometry
     std::string_view warnings;
   };
   constexpr std::array steps{
-      Step{1, false, "Q.", ""},
-      Step{1, false, "Q.", "P"},
-      Step{2, false, "QQ", "P"},
-      Step{2, false, "QQ", "PG"},
-      Step{2, true, "CC", "PG"},
-      Step{2, true, "CC", "PG"},
-      Step{2, false, "QQ", "PG"},
-      Step{2, false, "QQ", "PGG"},
-      Step{1, false, "Q.", "PGG"},
-      Step{1, false, "Q.", "PGGP"},
+      Step{1, false, "Q.", ""},    Step{1, false, "Q.", "P"},
+      Step{2, false, "QQ", "P"},   Step{2, false, "QQ", "PG"},
+      Step{2, true, "CC", "PG"},   Step{2, true, "CC", "PG"},
+      Step{2, false, "QQ", "PG"},  Step{2, false, "QQ", "PGG"},
+      Step{1, false, "Q.", "PGG"}, Step{1, false, "Q.", "PGGP"},
   };
   AnsiCoverageLeaf c(tfsupport::solid(2, 2, Pixel{12, 34, 56, 255}));
   c.placement.fit = PlacementFit::Exact;
@@ -4974,10 +5126,12 @@ auto check_coverage_control_warnings(const ScrollPixelApp& app,
     if (error.source == "app" && error.message == placement_refusal)
       actual += 'P';
     else if (error.source == "app" &&
-             error.message == "ScrollView pixel region: crop boundary splits a wide cell glyph")
+             error.message == "ScrollView pixel region: crop boundary splits a "
+                              "wide cell glyph")
       actual += 'W';
     else if (error.source == "app" &&
-             error.message == "pixel region: encoded image format is unsupported; using the widget's cell Baseline")
+             error.message == "pixel region: encoded image format is "
+                              "unsupported; using the widget's cell Baseline")
       actual += 'F';
     else if (error.source == "app" &&
              error.message == "pixel region: ANSI repair payload changed")
@@ -4991,7 +5145,7 @@ auto check_coverage_control_warnings(const ScrollPixelApp& app,
 }
 
 auto check_coverage_control_grid(const tfsupport::TerminalGrid& grid,
-                                  std::string_view expected, char sentinel)
+                                 std::string_view expected, char sentinel)
     -> void {
   REQUIRE(expected.size() == 4);
   CAPTURE(grid.row_text(1), expected);
@@ -5084,8 +5238,10 @@ auto check_coverage_control(std::span<const CoverageControlStep> steps,
       check_coverage_control_grid(attempted, step.attempted, 'N');
     }
     if (step.flags & Quiet) CHECK(wire.empty());
-    if (step.flags & NoRaster) CHECK(wire.find(ansi_block) == std::string::npos);
-    if (step.b_borrows >= 0) CHECK(b.borrows - before_borrows == step.b_borrows);
+    if (step.flags & NoRaster)
+      CHECK(wire.find(ansi_block) == std::string::npos);
+    if (step.b_borrows >= 0)
+      CHECK(b.borrows - before_borrows == step.b_borrows);
     CHECK(b.acknowledgements == step.b_acks);
     CHECK(b.state.content_dirty == ((step.flags & DirtyB) != 0));
     CHECK(c.submissions.size() == step.c_acks);
@@ -5109,7 +5265,8 @@ TEST_CASE("Refused ScrollView crop enters an undamaged unavailable ANSI raster",
       CoverageControlStep{2, 2, 0, "CC..", "", 0, 1, DirtyB},
       CoverageControlStep{2, 1, 0, "Q...", "", 0, 1, DirtyB},
       CoverageControlStep{2, 1, 3, "QB..", "P", 1, 1, 0, 1},
-      CoverageControlStep{3, 1, 3, ".B..", "P", 1, 1, Unavailable | NoRaster, 0},
+      CoverageControlStep{3, 1, 3, ".B..", "P", 1, 1, Unavailable | NoRaster,
+                          0},
       CoverageControlStep{3, 1, 3, ".B..", "P", 1, 1, Unavailable | Quiet, 0},
       CoverageControlStep{0, 0, 3, ".B..", "P", 1, 1, Unavailable | Quiet, 0},
   };
@@ -5139,16 +5296,16 @@ TEST_CASE("Actual cell damage requires a borrow to restore the ANSI raster",
       CoverageControlStep{2, 1, 3, "QB..", "P", 1, 1, 0, 1},
       CoverageControlStep{3, 1, 3, available ? ".B.." : ".Q..", "P", 1, 1,
                           Damage | (available ? 0 : Unavailable), 1},
-      CoverageControlStep{3, 1, 3, available ? ".B.." : ".Q..",
-                          available ? "P" : "PR", 1, 1,
-                          Damage | Quiet | (available ? 0 : Unavailable),
-                          available ? 0 : 1},
+      CoverageControlStep{
+          3, 1, 3, available ? ".B.." : ".Q..", available ? "P" : "PR", 1, 1,
+          Damage | Quiet | (available ? 0 : Unavailable), available ? 0 : 1},
   };
   check_coverage_control(steps, 2, true);
 }
 
-TEST_CASE("A partly new refused crop preserves a clean ANSI raster through damage",
-          "[scrollview][pixels][ansi-cover-partial]") {
+TEST_CASE(
+    "A partly new refused crop preserves a clean ANSI raster through damage",
+    "[scrollview][pixels][ansi-cover-partial]") {
   const bool c_first = GENERATE(false, true);
   const std::array steps{
       CoverageControlStep{2, 3, 5, "CCCB", "", 1, 1, 0, 1},
@@ -5160,8 +5317,9 @@ TEST_CASE("A partly new refused crop preserves a clean ANSI raster through damag
   check_coverage_control(steps, 3, c_first);
 }
 
-TEST_CASE("A wholly new refused crop preserves a clean ANSI raster through damage",
-          "[scrollview][pixels][ansi-cover-disjoint]") {
+TEST_CASE(
+    "A wholly new refused crop preserves a clean ANSI raster through damage",
+    "[scrollview][pixels][ansi-cover-disjoint]") {
   const bool c_first = GENERATE(false, true);
   const std::array steps{
       CoverageControlStep{2, 2, 4, "CCB.", "", 1, 1, 0, 1},
@@ -5173,7 +5331,8 @@ TEST_CASE("A wholly new refused crop preserves a clean ANSI raster through damag
   check_coverage_control(steps, 2, c_first);
 }
 
-TEST_CASE("Moved ANSI raster and fallback survive a refused frame outside the old crop",
+TEST_CASE("Moved ANSI raster and fallback survive a refused frame outside the "
+          "old crop",
           "[scrollview][pixels][ansi-cover-move-retry]") {
   const bool c_first = GENERATE(false, true);
   const bool omit_c = GENERATE(false, true);
@@ -5181,8 +5340,8 @@ TEST_CASE("Moved ANSI raster and fallback survive a refused frame outside the ol
   const std::string_view after_omit = omit_c ? "..B." : "..Q.";
   const std::array steps{
       CoverageControlStep{2, 2, 2, initial, "", 1, 1, 0, 1},
-      CoverageControlStep{4, 1, 4, initial, "", 1, 1,
-                          Reject | ReviseB | DirtyB, 1, "..B."},
+      CoverageControlStep{4, 1, 4, initial, "", 1, 1, Reject | ReviseB | DirtyB,
+                          1, "..B."},
       CoverageControlStep{4, 1, 4, "..B.", "PS", 2, 1, 0, 1},
       CoverageControlStep{4, 1, 4, "..B.", "PS", 2, 1, Quiet, 0},
       CoverageControlStep{omit_c ? 0 : 4, omit_c ? 0 : 1, omit_c ? 4 : 0,
@@ -5206,8 +5365,9 @@ TEST_CASE("A first-frame crop refusal composes with a persistent ANSI raster",
   check_coverage_control(steps, 2, c_first);
 }
 
-TEST_CASE("Unsupported encoded replacement preserves fallback under an ANSI raster",
-          "[scrollview][pixels][ansi-cover-encoded]") {
+TEST_CASE(
+    "Unsupported encoded replacement preserves fallback under an ANSI raster",
+    "[scrollview][pixels][ansi-cover-encoded]") {
   const bool c_first = GENERATE(false, true);
   constexpr std::array steps{
       CoverageControlStep{2, 2, 0, "CC..", "", 0, 1, DirtyB},
@@ -5220,17 +5380,17 @@ TEST_CASE("Unsupported encoded replacement preserves fallback under an ANSI rast
   check_coverage_control(steps, 2, c_first);
 }
 
-TEST_CASE("Measured Exact reports placement and wide glyph refusals independently",
-          "[scrollview][pixels][ansi-cover-exact-wide]") {
+TEST_CASE(
+    "Measured Exact reports placement and wide glyph refusals independently",
+    "[scrollview][pixels][ansi-cover-exact-wide]") {
   struct Step {
     int width;
     bool wide;
     std::string_view diagnostics;
   };
   constexpr std::array steps{
-      Step{1, false, ""}, Step{1, false, "P"},
-      Step{2, true, "P"}, Step{2, true, "PW"},
-      Step{1, false, "PW"}, Step{1, false, "PWP"},
+      Step{1, false, ""},   Step{1, false, "P"},   Step{2, true, "P"},
+      Step{2, true, "PW"},  Step{1, false, "PW"},  Step{1, false, "PWP"},
       Step{2, true, "PWP"}, Step{2, true, "PWPW"},
   };
   AnsiCoverageLeaf c(tfsupport::solid(1, 2, Pixel{12, 34, 56, 255}));
@@ -5267,8 +5427,9 @@ TEST_CASE("Measured Exact reports placement and wide glyph refusals independentl
     if (step.wide) CHECK(grid.at(3, 1).attrs == ansi_style);
     CHECK(c.acknowledgements.empty());
     CHECK(c.state.content_dirty);
-    CHECK(c.borrows.size() == static_cast<std::size_t>((frame / 4) * 2 +
-                                                       (step.wide ? frame % 4 - 1 : 0)));
+    CHECK(c.borrows.size() ==
+          static_cast<std::size_t>((frame / 4) * 2 +
+                                   (step.wide ? frame % 4 - 1 : 0)));
     if (frame % 2 == 1) CHECK(wire.empty());
     check_coverage_control_warnings(app, step.diagnostics);
   });
@@ -5330,14 +5491,16 @@ auto check_ansi_frame_order(std::span<const AnsiFrameStep> steps, bool c_first)
       attempted.feed(wire);
       check_coverage_control_grid(attempted, step.attempted, 'M');
     }
-    if (frame == 0 && step.late_text) CHECK(wire.find('S') != std::string::npos);
+    if (frame == 0 && step.late_text)
+      CHECK(wire.find('S') != std::string::npos);
     if (frame > 0 && !step.translucent) CHECK(wire.empty());
     if (step.translucent && step.ordinary_borrows == 1)
       CHECK(wire.find(ansi_block) == std::string::npos);
     CHECK(b.borrows == step.ordinary_borrows);
     CHECK(b.acknowledgements == 1);
     CHECK_FALSE(b.state.content_dirty);
-    CHECK(c.borrows.size() == static_cast<std::size_t>(step.translucent ? frame + 1 : 1));
+    CHECK(c.borrows.size() ==
+          static_cast<std::size_t>(step.translucent ? frame + 1 : 1));
     CHECK(c.acknowledgements ==
           std::vector<std::pair<Rect, std::uint64_t>>{{ansi_producer, 7}});
     CHECK(c.state.content_dirty == step.translucent);
@@ -5345,22 +5508,33 @@ auto check_ansi_frame_order(std::span<const AnsiFrameStep> steps, bool c_first)
   app.run(static_cast<int>(steps.size()), std::make_unique<AnsiRgbDriver>());
 }
 
-enum class AnsiFrameRefusal { ImmediateCrop, Empty, Invalid, Wide, Translucent };
+enum class AnsiFrameRefusal {
+  ImmediateCrop,
+  Empty,
+  Invalid,
+  Wide,
+  Translucent
+};
 
-auto check_ansi_frame_omission(AnsiFrameRefusal reason, std::string_view initial,
-                              std::string_view restored, std::string_view diagnostic)
-    -> void {
+auto check_ansi_frame_omission(AnsiFrameRefusal reason,
+                               std::string_view initial,
+                               std::string_view restored,
+                               std::string_view diagnostic) -> void {
   ScrollPixelApp app;
   auto& c = app.plate;
   const bool wide = reason == AnsiFrameRefusal::Wide;
-  AnsiCoverageLeaf b(tfsupport::solid(wide ? 2 : 1, 2, Pixel{29, 137, 211, 255}));
+  AnsiCoverageLeaf b(
+      tfsupport::solid(wide ? 2 : 1, 2, Pixel{29, 137, 211, 255}));
   b.set_geometry(wide ? ansi_full : Rect{2, 1, 1, 1});
   const bool clipped = reason == AnsiFrameRefusal::ImmediateCrop;
   const bool translucent = reason == AnsiFrameRefusal::Translucent;
   const int source_width = wide ? 1 : 2;
-  c.art = reason == AnsiFrameRefusal::Empty ? Image{}
-      : tfsupport::solid(source_width, 2, Pixel{12, 34, 56,
-                                                static_cast<std::uint8_t>(translucent ? 127 : 255)});
+  c.art = reason == AnsiFrameRefusal::Empty
+              ? Image{}
+              : tfsupport::solid(
+                    source_width, 2,
+                    Pixel{12, 34, 56,
+                          static_cast<std::uint8_t>(translucent ? 127 : 255)});
   if (clipped) c.state.mode = PixelRegionMode::Immediate;
   if (wide) c.placement.fit = PlacementFit::Exact;
   if (reason == AnsiFrameRefusal::Invalid) {
@@ -5381,7 +5555,8 @@ auto check_ansi_frame_omission(AnsiFrameRefusal reason, std::string_view initial
       app.collect(b);
     }
     app.outer.draw(screen);
-    if (wide) screen.write_text(2, 1, coverage_wide, ansi_fg, ansi_bg, ansi_style);
+    if (wide)
+      screen.write_text(2, 1, coverage_wide, ansi_fg, ansi_bg, ansi_style);
     app.collect(app.outer);
     if (translucent) screen.clear();
     screen.write_text(8, 1, "M", ansi_fg, ansi_bg);
@@ -5403,7 +5578,8 @@ auto check_ansi_frame_omission(AnsiFrameRefusal reason, std::string_view initial
     CHECK(b.acknowledgements.size() == 1);
     CHECK(c.submissions.empty());
     CHECK(c.state.content_dirty);
-    CHECK(c.encoded_borrows.size() == static_cast<std::size_t>(clipped ? 0 : frame + 1));
+    CHECK(c.encoded_borrows.size() ==
+          static_cast<std::size_t>(clipped ? 0 : frame + 1));
     CHECK(c.borrows.size() ==
           static_cast<std::size_t>(clipped || c.opaque ? 0 : frame + 1));
   });
@@ -5457,7 +5633,8 @@ auto check_ansi_frame_resize(bool pushed, Extent first, Extent second) -> void {
     for (int y = 0; y < 8; ++y)
       if (y != 1) CHECK(grid.row_text(y) == std::string(12, ' '));
     CHECK(c.borrows.size() == static_cast<std::size_t>(frame == 0 ? 1 : 2));
-    CHECK(c.acknowledgements == std::vector<std::pair<Rect, std::uint64_t>>{{slot, 7}});
+    CHECK(c.acknowledgements ==
+          std::vector<std::pair<Rect, std::uint64_t>>{{slot, 7}});
   });
   app.run(3, std::make_unique<AnsiRgbDriver>());
   CHECK(app.errors.empty());
@@ -5465,8 +5642,9 @@ auto check_ansi_frame_resize(bool pushed, Extent first, Extent second) -> void {
 
 } // namespace
 
-TEST_CASE("Later ordinary collection preserves accepted ANSI repair responsibility",
-          "[scrollview][pixels][ansi-frame][ansi-frame-order]") {
+TEST_CASE(
+    "Later ordinary collection preserves accepted ANSI repair responsibility",
+    "[scrollview][pixels][ansi-frame][ansi-frame-order]") {
   constexpr std::array steps{AnsiFrameStep{"BC..", 1, false, true},
                              AnsiFrameStep{"BQ..", 2, true}};
   check_ansi_frame_order(steps, true);
@@ -5493,7 +5671,8 @@ TEST_CASE("An undamaged ordinary ANSI writer needs no repair borrow",
   check_ansi_frame_order(steps, true);
 }
 
-TEST_CASE("An unavailable ordinary ANSI writer exposes its authored cell after damage",
+TEST_CASE("An unavailable ordinary ANSI writer exposes its authored cell after "
+          "damage",
           "[scrollview][pixels][ansi-frame][ansi-frame-unavailable]") {
   constexpr std::array steps{AnsiFrameStep{"BC..", 1, false, true},
                              AnsiFrameStep{"LQ..", 2, true, false, true}};
@@ -5502,43 +5681,49 @@ TEST_CASE("An unavailable ordinary ANSI writer exposes its authored cell after d
 
 TEST_CASE("Refused ANSI repair preserves the accepted grid until retry",
           "[scrollview][pixels][ansi-frame][ansi-frame-retry]") {
-  constexpr std::array steps{AnsiFrameStep{"BC..", 1, false, true},
-                             AnsiFrameStep{"BC..", 2, true, false, false, "BQ.."},
-                             AnsiFrameStep{"BQ..", 3, true}};
+  constexpr std::array steps{
+      AnsiFrameStep{"BC..", 1, false, true},
+      AnsiFrameStep{"BC..", 2, true, false, false, "BQ.."},
+      AnsiFrameStep{"BQ..", 3, true}};
   check_ansi_frame_order(steps, true);
 }
 
 TEST_CASE("An Immediate crop refusal exposes Q when the ordinary writer leaves",
           "[scrollview][pixels][ansi-frame][ansi-frame-immediate]") {
   check_ansi_frame_omission(AnsiFrameRefusal::ImmediateCrop, "B...", "Q...",
-                           placement_refusal);
+                            placement_refusal);
 }
 
 TEST_CASE("An empty persistent image exposes Q when the ordinary writer leaves",
           "[scrollview][pixels][ansi-frame][ansi-frame-empty]") {
-  check_ansi_frame_omission(AnsiFrameRefusal::Empty, "BQ..", "QQ..",
-                           "ScrollView pixel region: producer supplied an empty image");
+  check_ansi_frame_omission(
+      AnsiFrameRefusal::Empty, "BQ..", "QQ..",
+      "ScrollView pixel region: producer supplied an empty image");
 }
 
 TEST_CASE("Invalid supported RGBA exposes Q when the ordinary writer leaves",
           "[scrollview][pixels][ansi-frame][ansi-frame-invalid]") {
-  check_ansi_frame_omission(AnsiFrameRefusal::Invalid, "BQ..", "QQ..",
-                           "pixel region: Rgba32 payload is 3 bytes, but 2x2 needs 16");
+  check_ansi_frame_omission(
+      AnsiFrameRefusal::Invalid, "BQ..", "QQ..",
+      "pixel region: Rgba32 payload is 3 bytes, but 2x2 needs 16");
 }
 
-TEST_CASE("An Exact boundary refusal exposes both wide cells when the writer leaves",
-          "[scrollview][pixels][ansi-frame][ansi-frame-wide]") {
-  check_ansi_frame_omission(AnsiFrameRefusal::Wide, "BB..", "[]..",
-                           "ScrollView pixel region: crop boundary splits a wide cell glyph");
+TEST_CASE(
+    "An Exact boundary refusal exposes both wide cells when the writer leaves",
+    "[scrollview][pixels][ansi-frame][ansi-frame-wide]") {
+  check_ansi_frame_omission(
+      AnsiFrameRefusal::Wide, "BB..", "[]..",
+      "ScrollView pixel region: crop boundary splits a wide cell glyph");
 }
 
 TEST_CASE("A synchronous viewport refusal exposes the final clear on omission",
           "[scrollview][pixels][ansi-frame][ansi-frame-clear]") {
   check_ansi_frame_omission(AnsiFrameRefusal::Translucent, "B...", "....",
-                           "draw_image: ansi_rgb refuses translucent RGBA");
+                            "draw_image: ansi_rgb refuses translucent RGBA");
 }
 
-TEST_CASE("Measured Exact placement and empty image have distinct warning transitions",
+TEST_CASE("Measured Exact placement and empty image have distinct warning "
+          "transitions",
           "[scrollview][pixels][ansi-frame][ansi-frame-diagnostic]") {
   struct Step {
     int width;
@@ -5547,9 +5732,8 @@ TEST_CASE("Measured Exact placement and empty image have distinct warning transi
     std::size_t borrows;
   };
   constexpr std::array steps{
-      Step{1, "Q...", 0, 0}, Step{1, "Q...", 1, 0},
-      Step{2, "QQ..", 1, 1}, Step{2, "QQ..", 2, 2},
-      Step{1, "Q...", 2, 2}, Step{1, "Q...", 3, 2},
+      Step{1, "Q...", 0, 0}, Step{1, "Q...", 1, 0}, Step{2, "QQ..", 1, 1},
+      Step{2, "QQ..", 2, 2}, Step{1, "Q...", 2, 2}, Step{1, "Q...", 3, 2},
   };
   ScrollPixelApp app;
   auto& c = app.plate;
@@ -5585,22 +5769,26 @@ TEST_CASE("Measured Exact placement and empty image have distinct warning transi
     CHECK(error.source == "app");
   }
   CHECK(app.errors[0].message == placement_refusal);
-  CHECK(app.errors[1].message == "ScrollView pixel region: producer supplied an empty image");
+  CHECK(app.errors[1].message ==
+        "ScrollView pixel region: producer supplied an empty image");
   CHECK(app.errors[2].message == placement_refusal);
 }
 
-TEST_CASE("Equal-area Screen resize repairs the visible ANSI raster after the diff",
-          "[scrollview][pixels][ansi-frame][ansi-frame-resize-direct]") {
+TEST_CASE(
+    "Equal-area Screen resize repairs the visible ANSI raster after the diff",
+    "[scrollview][pixels][ansi-frame][ansi-frame-resize-direct]") {
   check_ansi_frame_resize(false, {12, 4}, {8, 6});
 }
 
-TEST_CASE("Equal-area Screen resize repairs the raster in the opposite direction",
-          "[scrollview][pixels][ansi-frame][ansi-frame-resize-reverse]") {
+TEST_CASE(
+    "Equal-area Screen resize repairs the raster in the opposite direction",
+    "[scrollview][pixels][ansi-frame][ansi-frame-resize-reverse]") {
   check_ansi_frame_resize(false, {8, 6}, {12, 4});
 }
 
-TEST_CASE("Pushed equal-area size invalidates the cell diff and repairs live rasters",
-          "[scrollview][pixels][ansi-frame][ansi-frame-resize-pushed]") {
+TEST_CASE(
+    "Pushed equal-area size invalidates the cell diff and repairs live rasters",
+    "[scrollview][pixels][ansi-frame][ansi-frame-resize-pushed]") {
   check_ansi_frame_resize(true, {12, 4}, {8, 6});
 }
 
@@ -5653,8 +5841,8 @@ struct ContractGrid {
           REQUIRE(n < params.size());
           const auto sep = args.find(';');
           const auto num = args.substr(0, sep);
-          const auto [ptr, ec] = std::from_chars(
-              num.data(), num.data() + num.size(), params[n++]);
+          const auto [ptr, ec] =
+              std::from_chars(num.data(), num.data() + num.size(), params[n++]);
           REQUIRE(ec == std::errc{});
           REQUIRE(ptr == num.data() + num.size());
           if (sep == std::string_view::npos) break;
@@ -5674,7 +5862,10 @@ struct ContractGrid {
           } else {
             REQUIRE(n == 1);
             switch (params[0]) {
-              case 0: fg = bg = -1; style = 0; break;
+              case 0:
+                fg = bg = -1;
+                style = 0;
+                break;
               case 1:
                 REQUIRE(sgr == Sgr::ParentWide);
                 style |= grid_bold;
@@ -5739,7 +5930,8 @@ struct ContractGrid {
 
   auto row(int at) const -> std::string {
     std::string marks;
-    for (const auto& cell : cells[at]) marks += cell.mark;
+    for (const auto& cell : cells[at])
+      marks += cell.mark;
     return marks;
   }
 };
@@ -5901,13 +6093,12 @@ auto run_contract_grid(std::span<const ContractStep> steps, ContractLeaf& b,
     if (app.sink.accepted.back()) display = attempted;
     std::cout << "GRID frame=" << frame << " calls=" << step.calls
               << " accepted=" << app.sink.accepted.back()
-              << " expected=" << step.accepted
-              << " display=" << display.row(1) << " attempted=" << attempted.row(1)
-              << " writes=" << writes
+              << " expected=" << step.accepted << " display=" << display.row(1)
+              << " attempted=" << attempted.row(1) << " writes=" << writes
               << " b=" << b.queries << '/' << b.borrows << '/' << b.acks
               << " c=" << c.queries << '/' << c.borrows << '/' << c.acks
-              << " errors=" << app.errors.size()
-              << " bytes=" << wire.size() << " hex=" << grid_hex(wire) << '\n';
+              << " errors=" << app.errors.size() << " bytes=" << wire.size()
+              << " hex=" << grid_hex(wire) << '\n';
     CAPTURE(writes);
     check_grid(display, step.accepted);
     if (!accepted) check_grid(attempted, step.refused);
@@ -5932,7 +6123,8 @@ auto run_contract_grid(std::span<const ContractStep> steps, ContractLeaf& b,
     CHECK(c.last_revision == 31);
   }
   for (const auto& error : app.errors)
-    std::cout << "GRID warning=" << error.source << '/' << error.message << '\n';
+    std::cout << "GRID warning=" << error.source << '/' << error.message
+              << '\n';
   REQUIRE(app.errors.size() >= warnings.size());
   if (!may_repeat_last_warning) REQUIRE(app.errors.size() == warnings.size());
   for (std::size_t i = 0; i < app.errors.size(); ++i) {
@@ -5943,8 +6135,9 @@ auto run_contract_grid(std::span<const ContractStep> steps, ContractLeaf& b,
 
 } // namespace
 
-TEST_CASE("ANSI projection invalidates both halves of either overwritten wide cell",
-          "[ansi-grid-contract][grid-model]") {
+TEST_CASE(
+    "ANSI projection invalidates both halves of either overwritten wide cell",
+    "[ansi-grid-contract][grid-model]") {
   ContractGrid grid;
   CHECK(grid.feed("\033[2;3H\033[38;2;13;87;142m\033[48;2;41;22;99m"
                   "\033[3m\033[4m界Z") == "2[4Z");
@@ -6033,9 +6226,9 @@ auto check_parent_wide_edge(bool cover_tail, bool truecolor, bool full_diff,
   };
 
   const auto check_row = [&](const ContractGrid& grid, bool covered) {
-    const std::string_view expected = !covered ? ".L[]R..Q...."
-                                    : cover_tail ? ".L.QR......."
-                                                 : ".LQ.R.......";
+    const std::string_view expected = !covered     ? ".L[]R..Q...."
+                                      : cover_tail ? ".L.QR......."
+                                                   : ".LQ.R.......";
     CHECK(grid.row(row) == expected);
     const auto check_style = [&](int col, int fg, int bg, int style) {
       CAPTURE(col);
@@ -6073,7 +6266,8 @@ auto check_parent_wide_edge(bool cover_tail, bool truecolor, bool full_diff,
     const auto writes = attempted.feed(wire, ContractGrid::Sgr::ParentWide);
     CAPTURE(writes);
     const std::string_view required = !step.covered ? "2["
-                                      : cover_tail ? "3Q" : "2Q";
+                                      : cover_tail  ? "3Q"
+                                                    : "2Q";
     CHECK(writes.find(required) != std::string::npos);
     {
       INFO("Attempted frame applied to a copy of the accepted display");
@@ -6170,7 +6364,8 @@ TEST_CASE("ScrollView preserves a stationary tail cover over a changed parent",
       const auto glyph = step.changed ? changed_glyph : "界";
       const auto attrs = step.changed ? changed_attrs : ansi_style;
       screen.write_text(lead - 1, row, "L", left_fg, left_bg, Attr::Reverse);
-      REQUIRE(screen.write_text(lead, row, glyph, ansi_fg, ansi_bg, attrs) == 2);
+      REQUIRE(screen.write_text(lead, row, glyph, ansi_fg, ansi_bg, attrs) ==
+              2);
       screen.write_text(tail + 1, row, "R", right_fg, right_bg);
       if (step.distant_damage)
         screen.write_text(distant, row, "D", ansi_fg, ansi_bg, Attr::Reverse);
@@ -6245,8 +6440,8 @@ TEST_CASE("ScrollView preserves a stationary tail cover over a changed parent",
       CHECK(observed.output_accepted == accepted);
 
       auto attempted = display;
-      const auto writes = attempted.feed(app.sink.writes.back(),
-                                         ContractGrid::Sgr::ParentWide);
+      const auto writes =
+          attempted.feed(app.sink.writes.back(), ContractGrid::Sgr::ParentWide);
       CAPTURE(writes);
       {
         INFO("Attempted sink write projected before acceptance or retry");
@@ -6288,15 +6483,20 @@ TEST_CASE("ScrollView preserves a stationary tail cover over a changed parent",
     }
   };
 
-  SECTION("accepted incremental change") { run(false, false); }
+  SECTION("accepted incremental change") {
+    run(false, false);
+  }
   SECTION("refused incremental change with identical retry") {
     run(true, false);
   }
-  SECTION("forced full repaint on change") { run(false, true); }
+  SECTION("forced full repaint on change") {
+    run(false, true);
+  }
 }
 
-TEST_CASE("An intervening default fill leaves the final collected raster eligible",
-          "[ansi-grid-contract][grid-before]") {
+TEST_CASE(
+    "An intervening default fill leaves the final collected raster eligible",
+    "[ansi-grid-contract][grid-before]") {
   ContractLeaf b(1, grid_blue, 'L'), c(2, grid_copper, 'Q');
   b.set_geometry(grid_b_one);
   constexpr std::array steps{
@@ -6306,8 +6506,9 @@ TEST_CASE("An intervening default fill leaves the final collected raster eligibl
   run_contract_grid(steps, b, c, {0, 0, 2, 1}, 1, 1);
 }
 
-TEST_CASE("Omitting a collected raster lets a late blank erase its accepted cell",
-          "[ansi-grid-contract][grid-after]") {
+TEST_CASE(
+    "Omitting a collected raster lets a late blank erase its accepted cell",
+    "[ansi-grid-contract][grid-after]") {
   ContractLeaf b(1, grid_copper, 'L'), c(1, grid_copper, 'Q');
   b.set_geometry(grid_b_one);
   constexpr Rect right{3, 1, 1, 1};
@@ -6337,8 +6538,9 @@ TEST_CASE("The unchanged late cell and clean rasters make a quiet repeat",
   CHECK(c.borrows == 1);
 }
 
-TEST_CASE("A refused write leaves the accepted grid and retries the intervening fill",
-          "[ansi-grid-contract][grid-retry]") {
+TEST_CASE(
+    "A refused write leaves the accepted grid and retries the intervening fill",
+    "[ansi-grid-contract][grid-retry]") {
   ContractLeaf b(1, grid_blue, 'L'), c(2, grid_copper, 'Q');
   b.set_geometry(grid_b_one);
   constexpr std::array steps{
@@ -6350,41 +6552,43 @@ TEST_CASE("A refused write leaves the accepted grid and retries the intervening 
   run_contract_grid(steps, b, c, {0, 0, 2, 1}, 1, 1, sink_warning);
 }
 
-TEST_CASE("Wide boundary refusal preserves both cells of a continuing clean raster",
-          "[ansi-grid-contract][grid-wide]") {
+TEST_CASE(
+    "Wide boundary refusal preserves both cells of a continuing clean raster",
+    "[ansi-grid-contract][grid-wide]") {
   const bool undamaged = GENERATE(false, true);
   CAPTURE(undamaged);
-  ContractLeaf b(2, grid_blue, 'L'), c(1, grid_copper, 'Q', GridPayload::ExactAsset);
+  ContractLeaf b(2, grid_blue, 'L'),
+      c(1, grid_copper, 'Q', GridPayload::ExactAsset);
   b.set_geometry(grid_c_full);
   c.placement.fit = PlacementFit::Exact;
-  const std::array steps{
-      ContractStep{undamaged ? "bBW" : "bB", "BB.."},
-      ContractStep{"bBcWC", "BB.."},
-      ContractStep{"bBcWC", "BB..", grid_c_full, {}, true}};
-  constexpr std::array warning{
-      std::string_view{"ScrollView pixel region: crop boundary splits a wide cell glyph"}};
+  const std::array steps{ContractStep{undamaged ? "bBW" : "bB", "BB.."},
+                         ContractStep{"bBcWC", "BB.."},
+                         ContractStep{"bBcWC", "BB..", grid_c_full, {}, true}};
+  constexpr std::array warning{std::string_view{
+      "ScrollView pixel region: crop boundary splits a wide cell glyph"}};
   run_contract_grid(steps, b, c, {0, 0, 2, 1}, 1, 0, warning);
   CHECK(c.queries == 2);
   CHECK(c.borrows == 0);
   if (undamaged) CHECK(b.borrows == 1);
 }
 
-TEST_CASE("Exact fallback is exposed on omission for null, empty and oversized payloads",
+TEST_CASE("Exact fallback is exposed on omission for null, empty and oversized "
+          "payloads",
           "[ansi-grid-contract][grid-exact]") {
-  const auto payload = GENERATE(GridPayload::Null, GridPayload::Empty,
-                                GridPayload::ExactAsset);
+  const auto payload =
+      GENERATE(GridPayload::Null, GridPayload::Empty, GridPayload::ExactAsset);
   CAPTURE(payload);
   ContractLeaf b(1, grid_blue, 'L'), c(3, grid_copper, 'Q', payload);
   b.set_geometry(grid_b_one);
   c.placement.fit = PlacementFit::Exact;
-  constexpr std::array steps{
-      ContractStep{"bBcC", "BQ.."}, ContractStep{"cC", "QQ.."},
-      ContractStep{"cC", "QQ..", grid_c_full, {}, true}};
-  constexpr std::array empty_warning{
-      std::string_view{"ScrollView pixel region: producer supplied an empty image"}};
-  constexpr std::array oversized_warning{
-      std::string_view{"pixel region: PlacementFit::Exact needs 3x2 pixels but "
-                       "2x1 cells hold only 2x2 -- size the rect with image_cell_extent()"}};
+  constexpr std::array steps{ContractStep{"bBcC", "BQ.."},
+                             ContractStep{"cC", "QQ.."},
+                             ContractStep{"cC", "QQ..", grid_c_full, {}, true}};
+  constexpr std::array empty_warning{std::string_view{
+      "ScrollView pixel region: producer supplied an empty image"}};
+  constexpr std::array oversized_warning{std::string_view{
+      "pixel region: PlacementFit::Exact needs 3x2 pixels but "
+      "2x1 cells hold only 2x2 -- size the rect with image_cell_extent()"}};
   auto warnings = std::span<const std::string_view>{};
   if (payload == GridPayload::Empty) warnings = empty_warning;
   if (payload == GridPayload::ExactAsset) warnings = oversized_warning;
@@ -6394,23 +6598,24 @@ TEST_CASE("Exact fallback is exposed on omission for null, empty and oversized p
   CHECK(c.state.content_dirty);
 }
 
-TEST_CASE("Ordinary Immediate omission reveals the clear at a newly refused crop",
-          "[ansi-grid-contract][grid-immediate]") {
+TEST_CASE(
+    "Ordinary Immediate omission reveals the clear at a newly refused crop",
+    "[ansi-grid-contract][grid-immediate]") {
   ContractLeaf b(1, grid_blue, 'L'), c(2, grid_copper, 'Q');
   b.set_geometry(grid_b_one);
   b.state.mode = PixelRegionMode::Immediate;
-  constexpr std::array steps{
-      ContractStep{"bBcC", "B.CC", {4, 1, 2, 1}},
-      ContractStep{"cCX", "....", grid_b_one},
-      ContractStep{"cCX", "....", grid_b_one, {}, true}};
+  constexpr std::array steps{ContractStep{"bBcC", "B.CC", {4, 1, 2, 1}},
+                             ContractStep{"cCX", "....", grid_b_one},
+                             ContractStep{"cCX", "....", grid_b_one, {}, true}};
   constexpr std::array warning{placement_refusal};
   run_contract_grid(steps, b, c, {0, 0, 2, 1}, 0, 1, warning);
   CHECK(b.borrows == 1);
   CHECK(c.borrows == 1);
 }
 
-TEST_CASE("Authored draw order survives both collection and submission refusals",
-          "[ansi-grid-contract][grid-double]") {
+TEST_CASE(
+    "Authored draw order survives both collection and submission refusals",
+    "[ansi-grid-contract][grid-double]") {
   const bool translucent = GENERATE(true, false);
   CAPTURE(translucent);
   Pixel blue = grid_blue;
@@ -6420,16 +6625,20 @@ TEST_CASE("Authored draw order survives both collection and submission refusals"
   const std::array steps{
       ContractStep{"bcBC", translucent ? "Q..." : "B...", grid_b_one},
       ContractStep{"bcBC", translucent ? "Q..." : "B...", grid_b_one, {}, true},
-      ContractStep{"bcBC", translucent ? "Q..." : "B...", grid_b_one, {}, true}};
-  constexpr std::array warnings{placement_refusal,
+      ContractStep{
+          "bcBC", translucent ? "Q..." : "B...", grid_b_one, {}, true}};
+  constexpr std::array warnings{
+      placement_refusal,
       std::string_view{"draw_image: ansi_rgb refuses translucent RGBA"}};
   run_contract_grid(steps, b, c, {0, 0, 2, 1}, translucent ? 0 : 1, 0,
-                    std::span{warnings}.first(translucent ? 2 : 1), translucent);
+                    std::span{warnings}.first(translucent ? 2 : 1),
+                    translucent);
   CHECK(c.queries == 0);
   CHECK(b.borrows == (translucent ? 3 : 1));
 }
 
-TEST_CASE("Reversing only collection changes the top raster with fixed authored order",
+TEST_CASE("Reversing only collection changes the top raster with fixed "
+          "authored order",
           "[ansi-grid-contract][grid-order]") {
   const bool reverse = GENERATE(false, true);
   CAPTURE(reverse);
@@ -6449,8 +6658,9 @@ TEST_CASE("Reversing only collection changes the top raster with fixed authored 
 
 // Extension to the frozen real App fixtures. The original grid-after
 // selector remains in controls-original.cpp with its earlier policy.
-TEST_CASE("Accepted fallback is erased even when both renderer shadows are blank",
-          "[accepted-display][accepted-omission]") {
+TEST_CASE(
+    "Accepted fallback is erased even when both renderer shadows are blank",
+    "[accepted-display][accepted-omission]") {
   constexpr Pixel blue{29, 137, 211, 127};
   constexpr Pixel copper{12, 34, 56, 63};
   ContractLeaf b(1, blue, 'L'), c(2, copper, 'Q');
@@ -6460,7 +6670,8 @@ TEST_CASE("Accepted fallback is erased even when both renderer shadows are blank
       ContractStep{"bcBC", "QQ..", grid_c_full, {}, true},
       ContractStep{"", "...."},
       ContractStep{"", "....", grid_c_full, {}, true}};
-  constexpr std::string_view alpha{"draw_image: ansi_rgb refuses translucent RGBA"};
+  constexpr std::string_view alpha{
+      "draw_image: ansi_rgb refuses translucent RGBA"};
   constexpr std::array warnings{alpha, alpha, alpha};
   run_contract_grid(steps, b, c, {0, 0, 2, 1}, 0, 0, warnings);
 }
@@ -6471,12 +6682,12 @@ TEST_CASE("A refused fallback change preserves the accepted row until retry",
   constexpr Pixel copper{12, 34, 56, 63};
   ContractLeaf b(1, blue, 'L'), c(2, copper, 'Q');
   b.set_geometry(grid_b_one);
-  constexpr std::array steps{
-      ContractStep{"bcBC", "QQ.."},
-      ContractStep{"S", "QQ..", grid_c_full, "S..."},
-      ContractStep{"S", "S..."},
-      ContractStep{"S", "S...", grid_c_full, {}, true}};
-  constexpr std::string_view alpha{"draw_image: ansi_rgb refuses translucent RGBA"};
+  constexpr std::array steps{ContractStep{"bcBC", "QQ.."},
+                             ContractStep{"S", "QQ..", grid_c_full, "S..."},
+                             ContractStep{"S", "S..."},
+                             ContractStep{"S", "S...", grid_c_full, {}, true}};
+  constexpr std::string_view alpha{
+      "draw_image: ansi_rgb refuses translucent RGBA"};
   constexpr std::array warnings{alpha, alpha, std::string_view{"refused"}};
   run_contract_grid(steps, b, c, {0, 0, 2, 1}, 0, 0, warnings);
 }
@@ -6487,20 +6698,21 @@ TEST_CASE("Default fill in either phase leaves the same collected winner",
   ContractLeaf b(1, grid_blue, 'L'), c(2, grid_copper, 'Q');
   b.set_geometry(grid_b_one);
   const std::string_view calls = fill_before_last_collect ? "bBc-C" : "bBcC-";
-  const std::array steps{
-      ContractStep{"bBcCS", "CC.."},
-      ContractStep{calls, "CC.."},
-      ContractStep{calls, "CC..", grid_c_full, {}, true}};
+  const std::array steps{ContractStep{"bBcCS", "CC.."},
+                         ContractStep{calls, "CC.."},
+                         ContractStep{calls, "CC..", grid_c_full, {}, true}};
   run_contract_grid(steps, b, c, {0, 0, 2, 1}, 1, 1);
 }
 
-TEST_CASE("Losing a clean upper replay exposes the lower raster only on its damaged cell",
+TEST_CASE("Losing a clean upper replay exposes the lower raster only on its "
+          "damaged cell",
           "[accepted-display][accepted-replay-loss]") {
   ContractLeaf lower(2, grid_blue, 'L'), upper(2, grid_copper, 'Q');
   lower.set_geometry(grid_c_full);
   ScrollPixelApp app;
   ContractGrid display;
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&upper, {0, 0, 2, 1}}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&upper, {0, 0, 2, 1}}}));
   app.outer.set_geometry(grid_c_full);
   app.paint = [&](Screen& screen, int frame) {
     if (frame == 1) upper.payload = GridPayload::Null;
@@ -6518,9 +6730,9 @@ TEST_CASE("Losing a clean upper replay exposes the lower raster only on its dama
     REQUIRE(app.sink.writes.size() == static_cast<std::size_t>(app.frame));
     const auto& wire = app.sink.writes.back();
     display.feed(wire);
-    std::cout << "REPLAY frame=" << app.frame - 1 << " display=" << display.row(1)
-              << " b=" << lower.borrows << '/' << lower.acks
-              << " c=" << upper.borrows << '/' << upper.acks
+    std::cout << "REPLAY frame=" << app.frame - 1
+              << " display=" << display.row(1) << " b=" << lower.borrows << '/'
+              << lower.acks << " c=" << upper.borrows << '/' << upper.acks
               << " bytes=" << wire.size() << " hex=" << grid_hex(wire) << '\n';
     check_grid(display, app.frame == 1 ? "CC.." : "BC..");
     if (app.frame == 3) CHECK(wire.empty());
@@ -6533,7 +6745,8 @@ TEST_CASE("Losing a clean upper replay exposes the lower raster only on its dama
   CHECK(app.errors.front().message ==
         "ScrollView pixel region: ANSI repair payload is unavailable");
   CHECK(lower.borrows == 2);
-  CHECK(upper.borrows == 3); // A live failed borrow may be retried without wire.
+  CHECK(upper.borrows ==
+        3); // A live failed borrow may be retried without wire.
   CHECK(lower.acks == 1);
   CHECK(upper.acks == 1);
 }
@@ -6589,11 +6802,12 @@ TEST_CASE("A refused dirty overlap keeps rev 31 until an accepted rev 42 retry",
     proposed.feed(wire);
     if (accepted) display = proposed;
     std::cout << "DIRTY frame=" << n << " accepted=" << accepted
-              << " display=" << display.row(1) << " attempted=" << proposed.row(1)
-              << " lower=" << lower.borrows << '/' << lower.acks
-              << " upper=" << upper.borrows << '/' << upper.acks
-              << " dirty=" << upper.state.content_dirty << " revision=" << upper.last_revision
-              << " bytes=" << wire.size() << " hex=" << grid_hex(wire) << '\n';
+              << " display=" << display.row(1)
+              << " attempted=" << proposed.row(1) << " lower=" << lower.borrows
+              << '/' << lower.acks << " upper=" << upper.borrows << '/'
+              << upper.acks << " dirty=" << upper.state.content_dirty
+              << " revision=" << upper.last_revision << " bytes=" << wire.size()
+              << " hex=" << grid_hex(wire) << '\n';
     check_grid(display, n < 2 ? "CC.." : n < 4 ? "CB.." : "....");
     if (!accepted) check_grid(proposed, "CB..");
     REQUIRE(lower.acks == 1);
@@ -6610,7 +6824,6 @@ TEST_CASE("A refused dirty overlap keeps rev 31 until an accepted rev 42 retry",
   REQUIRE(app.errors.front().severity == Severity::Warning);
   REQUIRE(app.errors.front().message == "refused");
 }
-
 
 // Scratch-only suffix for the logical Screen restored after ANSI image refusal.
 TEST_CASE("ANSI refusal restores logical cells even on a quiet repeat",
@@ -6691,7 +6904,8 @@ TEST_CASE("ANSI refusal restores logical cells even on a quiet repeat",
   app.run(4, std::move(driver));
 }
 
-TEST_CASE("ScrollView keeps an undamaged ANSI raster through the first late default fill",
+TEST_CASE("ScrollView keeps an undamaged ANSI raster through the first late "
+          "default fill",
           "[scrollview][pixels][ansi-intact-first-fill]") {
   constexpr Rect lower_cell{2, 1, 1, 1};
   constexpr Rect narrow_upper{3, 1, 1, 1};
@@ -6704,7 +6918,8 @@ TEST_CASE("ScrollView keeps an undamaged ANSI raster through the first late defa
   AnsiCoverageLeaf upper(tfsupport::solid(2, 2, Pixel{12, 34, 56, 255}));
   upper.state.content_revision = 8; // Select the translucent payload.
   ScrollPixelApp app;
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&upper, ansi_producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&upper, ansi_producer}}));
 
   const Screen* projected = nullptr;
   app.paint = [&](Screen& screen, int frame) {
@@ -6738,8 +6953,8 @@ TEST_CASE("ScrollView keeps an undamaged ANSI raster through the first late defa
       screen.fill_rect(2, 1, 1, 1, blank.fg, blank.bg, blank.attrs);
       REQUIRE(cells.at(2, 1) == blank);
     }
-    screen.write_text(sentinel_x, sentinel_y, frame == 0 ? "M" : "N",
-                      ansi_fg, ansi_bg);
+    screen.write_text(sentinel_x, sentinel_y, frame == 0 ? "M" : "N", ansi_fg,
+                      ansi_bg);
   };
 
   tfsupport::TerminalGrid grid(12, 8);
@@ -6790,7 +7005,8 @@ TEST_CASE("ScrollView keeps an undamaged ANSI raster through the first late defa
         "ScrollView pixel region: driver cannot honour the image placement");
   CHECK(app.errors[1].severity == Severity::Warning);
   CHECK(app.errors[1].source == "ansi_rgb");
-  CHECK(app.errors[1].message == "draw_image: ansi_rgb refuses translucent RGBA");
+  CHECK(app.errors[1].message ==
+        "draw_image: ansi_rgb refuses translucent RGBA");
 }
 
 TEST_CASE("ScrollView's equal late fill supersedes the refused ANSI fallback",
@@ -6806,7 +7022,8 @@ TEST_CASE("ScrollView's equal late fill supersedes the refused ANSI fallback",
   AnsiCoverageLeaf upper(tfsupport::solid(2, 2, Pixel{12, 34, 56, 255}));
   upper.state.content_revision = 8; // Select the translucent payload.
   ScrollPixelApp app;
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&upper, ansi_producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&upper, ansi_producer}}));
 
   const Screen* projected = nullptr;
   app.paint = [&](Screen& screen, int frame) {
@@ -6836,8 +7053,8 @@ TEST_CASE("ScrollView's equal late fill supersedes the refused ANSI fallback",
       }
       REQUIRE(cells.at(2, 1) == blank);
     }
-    screen.write_text(sentinel_x, sentinel_y, frame == 0 ? "M" : "N",
-                      ansi_fg, ansi_bg);
+    screen.write_text(sentinel_x, sentinel_y, frame == 0 ? "M" : "N", ansi_fg,
+                      ansi_bg);
   };
 
   tfsupport::TerminalGrid grid(12, 8);
@@ -6889,12 +7106,15 @@ TEST_CASE("ScrollView's equal late fill supersedes the refused ANSI fallback",
         "ScrollView pixel region: driver cannot honour the image placement");
   CHECK(app.errors[1].severity == Severity::Warning);
   CHECK(app.errors[1].source == "ansi_rgb");
-  CHECK(app.errors[1].message == "draw_image: ansi_rgb refuses translucent RGBA");
+  CHECK(app.errors[1].message ==
+        "draw_image: ansi_rgb refuses translucent RGBA");
 }
 
-// Append to test/90scrollview/pixels.cpp to use its existing App and ANSI helpers.
-TEST_CASE("Late Screen shrink and regrow restores only saved cells in the overlap",
-          "[scrollview][pixels][ansi-late-resize]") {
+// Append to test/90scrollview/pixels.cpp to use its existing App and ANSI
+// helpers.
+TEST_CASE(
+    "Late Screen shrink and regrow restores only saved cells in the overlap",
+    "[scrollview][pixels][ansi-late-resize]") {
   const bool resize = GENERATE(false, true);
   CAPTURE(resize);
   constexpr int kept = 1;
@@ -6904,7 +7124,8 @@ TEST_CASE("Late Screen shrink and regrow restores only saved cells in the overla
   upper.state.content_revision = 8; // Submit the translucent payload.
   ScrollPixelApp app;
   app.outer.set_geometry({kept, 1, 2, 1});
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&upper, ansi_producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&upper, ansi_producer}}));
 
   const Screen* logical = nullptr;
   Cell kept_text, discarded_text;
@@ -6967,10 +7188,12 @@ TEST_CASE("Late Screen shrink and regrow restores only saved cells in the overla
   REQUIRE(app.errors.size() == 1);
   CHECK(app.errors.front().severity == Severity::Warning);
   CHECK(app.errors.front().source == "ansi_rgb");
-  CHECK(app.errors.front().message == "draw_image: ansi_rgb refuses translucent RGBA");
+  CHECK(app.errors.front().message ==
+        "draw_image: ansi_rgb refuses translucent RGBA");
 }
 
-// Append to test/90scrollview/pixels.cpp to use its existing App and ANSI helpers.
+// Append to test/90scrollview/pixels.cpp to use its existing App and ANSI
+// helpers.
 TEST_CASE("Clean ANSI Exact distinguishes clipped padding from clipped pixels",
           "[scrollview][pixels][ansi-exact-footprint-transition]") {
   enum class Clip { Padding, Partial, Disjoint };
@@ -6978,9 +7201,9 @@ TEST_CASE("Clean ANSI Exact distinguishes clipped padding from clipped pixels",
   CAPTURE(clip);
   constexpr Rect slot{0, 0, 3, 1};
   constexpr Rect full{2, 1, 3, 1};
-  const Rect narrowed = clip == Clip::Padding ? Rect{2, 1, 2, 1}
-      : clip == Clip::Partial ? Rect{2, 1, 1, 1}
-                             : Rect{-2, 1, 3, 1};
+  const Rect narrowed = clip == Clip::Padding   ? Rect{2, 1, 2, 1}
+                        : clip == Clip::Partial ? Rect{2, 1, 1, 1}
+                                                : Rect{-2, 1, 3, 1};
   const Cell blank;
   ContractLeaf leaf(2, grid_copper, 'Q');
   // Two occupied columns, each with different upper and lower colors.
@@ -7073,24 +7296,31 @@ TEST_CASE("Withdrawal controls isolate changes to collection and late fill",
   constexpr Rect right{3, 1, 1, 1};
   const std::string_view sequence = keep ? "bBcC-" : "bcC";
   const std::string_view result = keep ? "CC.." : "LC..";
-  const std::array steps{
-      ContractStep{"bBcC", "CC..", right},
-      ContractStep{sequence, result, right},
-      ContractStep{sequence, result, right, {}, true}};
+  const std::array steps{ContractStep{"bBcC", "CC..", right},
+                         ContractStep{sequence, result, right},
+                         ContractStep{sequence, result, right, {}, true}};
   run_contract_grid(steps, b, c, {0, 0, 1, 1}, 1, 1);
 }
 
 // Append to test/90scrollview/pixels.cpp after its existing fixtures.
 TEST_CASE("Late Screen resize preserves the surviving authored wide cells",
           "[scrollview][pixels][ansi-late-wide-resize]") {
-  enum class Transition { None, Clip, Recollect, Reclip, Rows, ZeroCols, ZeroRows };
-  const auto transition = GENERATE(Transition::None, Transition::Clip,
-                                   Transition::Recollect, Transition::Reclip,
-                                   Transition::Rows, Transition::ZeroCols,
-                                   Transition::ZeroRows);
+  enum class Transition {
+    None,
+    Clip,
+    Recollect,
+    Reclip,
+    Rows,
+    ZeroCols,
+    ZeroRows
+  };
+  const auto transition =
+      GENERATE(Transition::None, Transition::Clip, Transition::Recollect,
+               Transition::Reclip, Transition::Rows, Transition::ZeroCols,
+               Transition::ZeroRows);
   CAPTURE(static_cast<int>(transition));
-  const bool recollect = transition == Transition::Recollect ||
-                         transition == Transition::Reclip;
+  const bool recollect =
+      transition == Transition::Recollect || transition == Transition::Reclip;
   constexpr Rect first_slot{0, 0, 8, 1};
   constexpr Rect later_slot{0, 0, 4, 1};
   constexpr Pixel translucent{12, 34, 56, 127};
@@ -7129,9 +7359,11 @@ TEST_CASE("Late Screen resize preserves the surviving authored wide cells",
     REQUIRE(live.text_at(5, 1) == coverage_wide);
     REQUIRE(live.text_at(6, 1) == continuation);
     app.collect(app.outer);
-    for (int x = 1; x <= 8; ++x) REQUIRE(live.at(x, 1) == blank);
+    for (int x = 1; x <= 8; ++x)
+      REQUIRE(live.at(x, 1) == blank);
 
-    // The oracle performs the same Screen operations without speculative clears.
+    // The oracle performs the same Screen operations without speculative
+    // clears.
     const auto shrink_and_grow = [&](int cols, int rows) {
       for (Screen* target : {&screen, &expected}) {
         target->resize(cols, rows);
@@ -7157,15 +7389,18 @@ TEST_CASE("Late Screen resize preserves the surviving authored wide cells",
       for (Screen* target : {&screen, &expected}) {
         REQUIRE(target->write_text(6, 1, coverage_wide, ansi_fg, ansi_bg,
                                    ansi_style) == 2);
-        REQUIRE(target->write_text(8, 1, "X", ansi_fg, ansi_bg, ansi_style) == 1);
+        REQUIRE(target->write_text(8, 1, "X", ansi_fg, ansi_bg, ansi_style) ==
+                1);
       }
       app.collect(late_view);
-      for (int x = 5; x <= 8; ++x) REQUIRE(live.at(x, 1) == blank);
+      for (int x = 5; x <= 8; ++x)
+        REQUIRE(live.at(x, 1) == blank);
       if (transition == Transition::Reclip) shrink_and_grow(7, grid_rows);
       for (Screen* target : {&screen, &expected}) {
         target->fill_rect(5, 1, 1, 1, blank.fg, blank.bg, blank.attrs);
         if (transition == Transition::Reclip) {
-          REQUIRE(target->write_text(8, 1, "R", ansi_fg, ansi_bg, ansi_style) == 1);
+          REQUIRE(target->write_text(8, 1, "R", ansi_fg, ansi_bg, ansi_style) ==
+                  1);
         } else {
           target->fill_rect(8, 1, 1, 1, blank.fg, blank.bg, blank.attrs);
         }
@@ -7198,9 +7433,12 @@ TEST_CASE("Late Screen resize preserves the surviving authored wide cells",
         const auto text = oracle.text_at(x, y);
         const auto& physical = terminal.cells[y][x];
         char mark = '.';
-        if (text == coverage_wide) mark = '[';
-        else if (text == continuation) mark = ']';
-        else if (!text.empty() && text != " ") mark = text.front();
+        if (text == coverage_wide)
+          mark = '[';
+        else if (text == continuation)
+          mark = ']';
+        else if (!text.empty() && text != " ")
+          mark = text.front();
         CHECK(logical->at(x, y) == cell);
         CHECK(logical->text_at(x, y) == text);
         CHECK(physical.mark == mark);
@@ -7238,7 +7476,8 @@ TEST_CASE("Kitty pin refusal repairs the authored wide pair across late resize",
   ScrollPixelApp app;
   app.plate.art = tfsupport::solid(2, 1, Pixel{100, 60, 30, 255});
   app.outer.set_geometry(viewport);
-  REQUIRE(app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&app.plate, producer}}));
   auto selected = std::make_unique<KittyDriver>();
   const auto& kitty = *selected;
   const auto capacity = kitty.max_pinned_images();
@@ -7300,7 +7539,8 @@ TEST_CASE("Kitty pin refusal repairs the authored wide pair across late resize",
     REQUIRE(live);
     REQUIRE(live->cols() == grid_cols);
     REQUIRE(live->rows() == grid_rows);
-    CHECK(live->text_at(1, 1) == (clip ? std::string_view{" "} : coverage_wide));
+    CHECK(live->text_at(1, 1) ==
+          (clip ? std::string_view{" "} : coverage_wide));
     check_style(live->at(1, 1));
     if (clip) {
       CHECK(live->at(2, 1) == blank);
@@ -7386,9 +7626,11 @@ TEST_CASE("Kitty pin refusal repairs the authored wide pair across late resize",
             "release an image or wait for quarantined late replies");
 }
 
-// Append to test/90scrollview/pixels.cpp after the existing diagnostic suffixes.
-TEST_CASE("The next input pump observes warnings from the final ANSI Exact repeat",
-          "[scrollview][pixels][ansi-exact-event-drain]") {
+// Append to test/90scrollview/pixels.cpp after the existing diagnostic
+// suffixes.
+TEST_CASE(
+    "The next input pump observes warnings from the final ANSI Exact repeat",
+    "[scrollview][pixels][ansi-exact-event-drain]") {
   constexpr Rect slot{0, 0, 3, 1};
   constexpr Rect full{2, 1, 3, 1};
   constexpr Rect padding{3, 1, 2, 1};
@@ -7416,8 +7658,7 @@ TEST_CASE("The next input pump observes warnings from the final ANSI Exact repea
       Step{disjoint, "Q....", "Q....", "SS", 3, false, true},
       Step{disjoint, "Q....", "Q....", "SS", 3, false, true}};
   constexpr std::array crop_steps{
-      warm,
-      Step{crop, "..Q..", "..Q..", "", 1},
+      warm, Step{crop, "..Q..", "..Q..", "", 1},
       Step{crop, "..Q..", "..Q..", "P", 1, false, true},
       Step{crop, "..Q..", "..Q..", "P", 1, false, true}};
   const bool disjoint_transition = GENERATE(true, false);
@@ -7827,13 +8068,18 @@ TEST_CASE("Late ScrollView shrink bounds attempted Kitty Classic placements",
   const bool before_collection = GENERATE(false, true);
   int final_cols = extent_cols;
   int source_width = 2;
-  SECTION("fully visible") {}
-  SECTION("integral partial crop") { final_cols = 2; }
+  SECTION("fully visible") {
+  }
+  SECTION("integral partial crop") {
+    final_cols = 2;
+  }
   SECTION("fractional partial crop") {
     final_cols = 2;
     source_width = 3;
   }
-  SECTION("disjoint") { final_cols = 1; }
+  SECTION("disjoint") {
+    final_cols = 1;
+  }
   CAPTURE(final_cols, source_width, refuse, before_collection);
 
   ScrollPixelApp app;
@@ -7858,14 +8104,14 @@ TEST_CASE("Late ScrollView shrink bounds attempted Kitty Classic placements",
   app.paint = [&](Screen& screen, int frame) {
     const bool narrow = frame >= first && frame < grow;
     const bool late_shrink = frame == first && !before_collection;
-    const int collection_cols = narrow && !late_shrink ? final_cols : extent_cols;
+    const int collection_cols =
+        narrow && !late_shrink ? final_cols : extent_cols;
     if (screen.cols() != collection_cols || screen.rows() != extent_rows)
       screen.resize(collection_cols, extent_rows);
     logical = &screen;
     REQUIRE(screen.cols() == collection_cols);
     if (frame != 0)
-      collect_extent(app, screen,
-                     collection_cols == extent_cols || integral);
+      collect_extent(app, screen, collection_cols == extent_cols || integral);
     screen.write_text(0, 1, markers[frame], Rgb{}, Rgb{});
     app.sink.refuse = frame_refused(frame);
     if (late_shrink && final_cols != extent_cols)
@@ -7949,21 +8195,21 @@ TEST_CASE("Late ScrollView shrink bounds attempted Kitty Classic placements",
   }
 }
 
-TEST_CASE("A delayed Kitty OK keeps its producer rectangle through a late shrink",
-          "[scrollview][pixels][final-grid]") {
+TEST_CASE(
+    "A delayed Kitty OK keeps its producer rectangle through a late shrink",
+    "[scrollview][pixels][final-grid]") {
   const bool refuse = GENERATE(false, true);
   const bool before_collection = GENERATE(false, true);
   CAPTURE(refuse, before_collection);
   // The same valid 100 by 70 grayscale PNG used by the opaque transition case.
   constexpr std::array<unsigned char, 78> png{
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00,
-      0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x64,
-      0x00, 0x00, 0x00, 0x46, 0x01, 0x00, 0x00, 0x00, 0x00, 0x12,
-      0xfd, 0x0c, 0xc4, 0x00, 0x00, 0x00, 0x15, 0x49, 0x44, 0x41,
-      0x54, 0x78, 0x9c, 0x63, 0xf8, 0x8f, 0x0c, 0x18, 0x46, 0x79,
-      0xa3, 0xbc, 0x51, 0xde, 0x10, 0xe7, 0x01, 0x00, 0x67, 0xb1,
-      0x8a, 0xa0, 0xd8, 0xaf, 0x23, 0x82, 0x00, 0x00, 0x00, 0x00,
-      0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+      0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x64, 0x00, 0x00, 0x00, 0x46,
+      0x01, 0x00, 0x00, 0x00, 0x00, 0x12, 0xfd, 0x0c, 0xc4, 0x00, 0x00, 0x00,
+      0x15, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0x8f, 0x0c, 0x18,
+      0x46, 0x79, 0xa3, 0xbc, 0x51, 0xde, 0x10, 0xe7, 0x01, 0x00, 0x67, 0xb1,
+      0x8a, 0xa0, 0xd8, 0xaf, 0x23, 0x82, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+      0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
   };
   constexpr Rect uploaded_producer{0, -1, 2, 2};
   constexpr Rect current_producer{0, 0, 2, 2};
@@ -8002,7 +8248,8 @@ TEST_CASE("A delayed Kitty OK keeps its producer rectangle through a late shrink
     if (frame == reply) {
       REQUIRE(app.plate.submissions.empty());
       if (!before_collection) {
-        REQUIRE(screen.write_text(1, 0, "界", ansi_fg, ansi_bg, ansi_style) == 2);
+        REQUIRE(screen.write_text(1, 0, "界", ansi_fg, ansi_bg, ansi_style) ==
+                2);
       }
     }
     app.collect(app.outer);
@@ -8085,15 +8332,18 @@ TEST_CASE("A delayed Kitty OK keeps its producer rectangle through a late shrink
 TEST_CASE("ScrollView settles generation zero once through a refused crop",
           "[scrollview][pixels][delayed-credit]") {
   bool supersede = false;
-  SECTION("Zero is current through the reply") {}
-  SECTION("Generation one supersedes zero before the reply") { supersede = true; }
+  SECTION("Zero is current through the reply") {
+  }
+  SECTION("Generation one supersedes zero before the reply") {
+    supersede = true;
+  }
 
   ScrollPixelApp app;
   auto& plate = app.plate;
   plate.opaque = true;
   plate.state.content_revision = 0;
-  REQUIRE(app.outer.set_items(
-      std::array{ScrollViewItem{&plate, extent_producer}}));
+  REQUIRE(
+      app.outer.set_items(std::array{ScrollViewItem{&plate, extent_producer}}));
 
   using Submission = std::pair<Rect, std::uint64_t>;
   const auto check_credit = [&](int frame) {
@@ -8170,8 +8420,9 @@ TEST_CASE("ScrollView settles generation zero once through a refused crop",
       if (frame == 1) reply_ok(); // Duplicate with no matching operation.
     }
     CHECK(tfsupport::data_deletes_of(wire, id) == 0);
-    CHECK(plate.encoded_borrows.size() ==
-          (frame < 3 ? 1u : frame == 3 ? 2u : 3u));
+    CHECK(plate.encoded_borrows.size() == (frame < 3    ? 1u
+                                           : frame == 3 ? 2u
+                                                        : 3u));
     CHECK(plate.borrows.empty());
     check_credit(frame);
   });

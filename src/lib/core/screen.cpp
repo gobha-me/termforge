@@ -190,7 +190,8 @@ auto Screen::clear_cell(int x, int y) -> void {
 }
 
 auto Screen::ScrollViewPaint::CellCutoff::saved_text(
-    std::size_t region, std::string_view text) const noexcept -> std::string_view {
+    std::size_t region, std::string_view text) const noexcept
+    -> std::string_view {
   if (region < pad_wide_before && is_wide_lead(text)) return " ";
   return text;
 }
@@ -209,7 +210,8 @@ auto Screen::invalidate_scroll_view_fallbacks(Rect clip) noexcept -> void {
   if (!paint || clip.empty()) return;
 
   // Explicit paint supersedes saved cells within the painted area.
-  // Walk the existing cutoffs so repainting never allocates or tracks more cells.
+  // Walk the existing cutoffs so repainting never allocates or tracks more
+  // cells.
   auto& cutoffs = paint->first_region_by_cell;
   if (clip.w == 1 && clip.h == 1) {
     if (auto it = cutoffs.find({clip.x, clip.y}); it != cutoffs.end())

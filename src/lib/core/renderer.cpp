@@ -29,8 +29,8 @@ auto Renderer::emit_cell(int x, int y, std::string_view text, Rgb fg, Rgb bg,
   m_driver.draw_text(x, y, text, fg, bg, attrs);
 }
 
-auto Renderer::present_observed(const Screen& screen,
-                                const CellWrite& observe) -> void {
+auto Renderer::present_observed(const Screen& screen, const CellWrite& observe)
+    -> void {
   const int cols = screen.cols();
   const int rows = screen.rows();
   const bool full =
@@ -61,8 +61,8 @@ auto Renderer::present_observed(const Screen& screen,
             screen.cell_text(prev_tail) == continuation)
           continue;
       }
-      const auto text = cur.blank() ? std::string_view{" "}
-                                    : screen.text_at(x, y);
+      const auto text =
+          cur.blank() ? std::string_view{" "} : screen.text_at(x, y);
       // The lead of a width-two grapheme emits its continuation.
       if (text.empty() || text == continuation) continue;
       // Screen stores one base scalar followed only by zero-width marks.
@@ -78,7 +78,8 @@ auto Renderer::present_observed(const Screen& screen,
       emit_cell(x, y, text, cur.fg, cur.bg, cur.attrs);
       if (observe) observe(x, y, cur, text);
       // An emitted wide glyph can overwrite its neighbour. Revisit that cell
-      // even if it compares equal, and propagate if it emits another wide glyph.
+      // even if it compares equal, and propagate if it emits another wide
+      // glyph.
       repaint_next = wide && has_next;
       // image_id cells are emitted by graphics drivers via draw_image at the
       // widget layer; the cell renderer skips them here.

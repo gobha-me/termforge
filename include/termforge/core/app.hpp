@@ -1351,9 +1351,9 @@ class App {
   // guarantees it until its next matching draw call. Both ends of that window
   // are inside one frame_step -- collect runs in on_render, the issue runs in
   // flush_pixel_regions after present() -- and the vector is cleared after
-  // the frame's write, before acknowledgments or the observer. Owning it instead
-  // would copy the whole buffer out of a widget's cache every frame, which is
-  // the entire point of the change.
+  // the frame's write, before acknowledgments or the observer. Owning it
+  // instead would copy the whole buffer out of a widget's cache every frame,
+  // which is the entire point of the change.
   struct BackdropCell {
     Cell cell;
     std::string text;
@@ -1380,7 +1380,8 @@ class App {
     bool ansi_emitted{false};
 
     auto authored_cell_at(int x, int y) const -> const BackdropCell& {
-      const auto index = static_cast<std::size_t>(y - blanked.y) * blanked.w +
+      const auto index = static_cast<std::size_t>(y - blanked.y) *
+                             static_cast<std::size_t>(blanked.w) +
                          static_cast<std::size_t>(x - blanked.x);
       return authored_cells[index];
     }
@@ -1426,11 +1427,12 @@ class App {
   static auto project_ansi_raster(AnsiCellProjections& cells, Rect coverage,
                                   std::uint64_t writer,
                                   bool ordinary_primary = false) -> void;
-  auto reconcile_ansi_rasters(AnsiCellProjections& cells, Rect physical) -> void;
+  auto reconcile_ansi_rasters(AnsiCellProjections& cells, Rect physical)
+      -> void;
   auto reconcile_ansi_text(AnsiCellProjections& cells, Rect physical) -> void;
   auto restore_ansi_screen(const AnsiCellProjections& cells) -> void;
   auto repaint_ansi_runs(const PixelRegion& region, std::span<const Rect> runs,
-                        Extent extent, bool encoded, std::size_t& completed)
+                         Extent extent, bool encoded, std::size_t& completed)
       -> std::expected<void, ErrorEvent>;
 
   // App-owned submission state for Persistent widget regions (#197). The key
@@ -1483,8 +1485,8 @@ class App {
     std::uint64_t ansi_writer{0};
     std::uint64_t pending_ansi_writer{0};
     std::uint64_t ansi_content_revision{0};
-    std::set<AnsiCell> ansi_recovery_cells;
-    std::optional<std::set<AnsiCell>> pending_ansi_recovery_cells;
+    std::set<AnsiCell> ansi_recovery_cells{};
+    std::optional<std::set<AnsiCell>> pending_ansi_recovery_cells{};
     bool touched_wire{false};
     std::optional<PixelImageFrameState> frame_start{};
   };
@@ -1534,8 +1536,8 @@ class App {
     bool seen{false};
   };
   auto report_pixel_fallback(Widget* owner, std::size_t ordinal,
-                             PixelFallbackSignature signature,
-                             ErrorEvent error) -> void;
+                             PixelFallbackSignature signature, ErrorEvent error)
+      -> void;
   struct SavedPixelCell {
     const Cell& cell;
     std::string_view text;

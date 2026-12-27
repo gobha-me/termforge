@@ -37,8 +37,8 @@ class ScrollViewDemo final : public App {
       return;
     }
 
-    screen.write_text(0, 0, "Wheel over rows or gaps | Esc quit",
-                      theme::kFg, theme::kBg);
+    screen.write_text(0, 0, "Wheel over rows or gaps | Esc quit", theme::kFg,
+                      theme::kBg);
     m_view.set_geometry({0, 1, screen.cols(), screen.rows() - 2});
     m_view.draw(screen);
     screen.write_text(0, screen.rows() - 1,
@@ -48,8 +48,8 @@ class ScrollViewDemo final : public App {
 
   auto on_event(const Event& event) -> void override {
     const auto* mouse = std::get_if<MouseEvent>(&event);
-    const bool handled = mouse ? route_mouse(*mouse, {&m_view})
-                               : m_view.on_event(event);
+    const bool handled =
+        mouse ? route_mouse(*mouse, {&m_view}) : m_view.on_event(event);
     if (handled) {
       request_render();
       return;

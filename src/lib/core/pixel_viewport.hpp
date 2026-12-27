@@ -67,9 +67,11 @@ inline auto declared_exact_crop_is_empty(Rect producer, Rect visible,
   const auto first_x = std::int64_t{visible.x} - producer.x;
   const auto first_y = std::int64_t{visible.y} - producer.y;
   return exact_crop_axis(first_x, visible.w, cell_pixels.w, offset.x, source.x,
-                         source.w).cell_count == 0 ||
+                         source.w)
+                 .cell_count == 0 ||
          exact_crop_axis(first_y, visible.h, cell_pixels.h, offset.y, source.y,
-                         source.h).cell_count == 0;
+                         source.h)
+                 .cell_count == 0;
 }
 
 // The visible cell interval is in producer coordinates. Its translated
