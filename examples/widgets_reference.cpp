@@ -53,6 +53,7 @@
 #include "termforge/widgets/list_widget.hpp"
 #include "termforge/widgets/menu_bar.hpp"
 #include "termforge/widgets/progress_bar.hpp"
+#include "termforge/widgets/separator.hpp"
 #include "termforge/widgets/tab_bar.hpp"
 #include "termforge/widgets/text_input.hpp"
 #include "termforge/widgets/theme.hpp"
@@ -227,6 +228,11 @@ class WidgetsDemo final : public App {
     m_btn_cancel.set_geometry({li.x + 3 + btn_w, li.y + 4, btn_w, 1});
     m_btn_cancel.draw(screen);
 
+    if (li.h > 5) {
+      m_progress_separator.set_geometry({li.x + 1, li.y + 5, li.w - 2, 1});
+      m_progress_separator.draw(screen);
+    }
+
     // ProgressBar.
     m_progress.set_geometry({li.x + 1, li.y + 6, li.w - 2, 1});
     m_progress.draw(screen);
@@ -319,6 +325,7 @@ class WidgetsDemo final : public App {
     // (#76), and the demo contradicts the tier it is advertising.
     m_list.set_style(style);
     m_menu.set_style(style);
+    m_progress_separator.set_style(style);
     m_tabs.set_style(style);
     set_status(std::format("Border: {}", name));
   }
@@ -340,6 +347,7 @@ class WidgetsDemo final : public App {
   Label m_label, m_status, m_focus;
   TextInput m_input;
   Button m_btn_ok, m_btn_cancel;
+  Separator m_progress_separator{"Progress"};
   ProgressBar m_progress;
   TabBar m_tabs;
   ListWidget m_list;

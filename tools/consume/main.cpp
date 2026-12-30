@@ -27,6 +27,7 @@
 #include <termforge/widgets/numeric_input.hpp>
 #include <termforge/widgets/pixel_surface.hpp>
 #include <termforge/widgets/scrollbar.hpp>
+#include <termforge/widgets/separator.hpp>
 #include <termforge/widgets/slider.hpp>
 #include <termforge/widgets/split_pane.hpp>
 #include <termforge/widgets/text_box.hpp>
@@ -68,6 +69,15 @@ class ScriptedApp final : public termforge::App {
 } // namespace
 
 auto main() -> int {
+  termforge::Separator separator{"I/O"};
+  separator.set_style(termforge::BorderStyle::Ascii);
+  separator.set_geometry({0, 0, 7, 1});
+  termforge::Screen separator_screen{7, 1};
+  separator.draw(separator_screen);
+  if (separator_screen.text_at(0, 0) != "-" ||
+      separator_screen.text_at(2, 0) != "I" ||
+      separator_screen.text_at(6, 0) != "-")
+    return 1;
   termforge::SplitPane splitter;
   if (!splitter.configure({termforge::SplitDirection::LeftRight, 1, 1, 3}))
     return 1;
