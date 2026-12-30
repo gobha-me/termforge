@@ -54,7 +54,10 @@ class HelpApp final : public App {
     });
   }
 
-  auto frame() -> void { test_run_frames(1, 24, 6, nullptr); }
+  auto frame() -> void {
+    std::string output;
+    test_run_frames(1, 24, 6, &output);
+  }
 
   SyntheticClock clock;
   std::optional<Button> anchor{std::in_place, "Anchor"};
@@ -64,6 +67,7 @@ class HelpApp final : public App {
   int keys_to_anchor{0};
   int activations{0};
   int escapes{0};
+  int help_keys{0};
   bool remove_tooltip{false};
 
  protected:
@@ -74,9 +78,10 @@ class HelpApp final : public App {
       route_mouse(*mouse, {anchor ? &*anchor : nullptr, &action,
                            tip ? &*tip : nullptr});
     } else if (!focus.handle_key(event)) {
-      if (const auto* key = std::get_if<KeyEvent>(&event);
-          key && key->key == Key::Escape)
-        ++escapes;
+      if (const auto* key = std::get_if<KeyEvent>(&event)) {
+        if (key->key == Key::Escape) ++escapes;
+        if (key->key == Key::F1) ++help_keys;
+      }
     }
     if (tip) tip->set_anchor_focused(anchor && focus.current() == &*anchor);
   }
@@ -356,6 +361,16 @@ TEST_CASE("Tooltip reflows keyboard help and resets for a replacement anchor",
   CHECK(tip.rect().empty());
   tip.reset_transient();
   CHECK_FALSE(tip.dirty());
+
+  tip.observe(ResizeEvent{8, 3}, kStart + 2s);
+  tip.observe(KeyEvent{.key = Key::F1}, kStart + 2s);
+  Screen clipped{8, 3};
+  tip.draw(clipped);
+  CHECK(tip.rect().empty());
+
+  tip.observe(ResizeEvent{10, 3}, kStart + 3s);
+  tip.draw(smaller);
+  CHECK(tip.rect().empty());
 }
 
 TEST_CASE("Tooltip keyboard help coexists with App focus and key routing",
@@ -390,6 +405,26 @@ TEST_CASE("Tooltip keyboard help coexists with App focus and key routing",
   app.frame();
   CHECK(app.tip->rect().empty());
   CHECK(app.escapes == 1);
+}
+
+TEST_CASE("Tooltip opens on F1 in the same App frame as a resize",
+          "[tooltip]") {
+  HelpApp app;
+  app.frame();
+  REQUIRE(app.tip->rect().empty());
+  REQUIRE(app.focus.current() == &*app.anchor);
+
+  REQUIRE(app.set_size({26, 7}).has_value());
+  app.post(KeyEvent{.key = Key::F1});
+  app.frame();
+
+  CHECK(app.screen().cols() == 26);
+  CHECK(app.screen().rows() == 7);
+  CHECK(app.help_keys == 1);
+  CHECK(app.focus.current() == &*app.anchor);
+  CHECK_FALSE(app.modal());
+  CHECK(app.tip->rect() == Rect{2, 2, 6, 3});
+  CHECK(row_text(app.screen(), 3, 3, 4) == "Help");
 }
 
 TEST_CASE("Tooltip mouse events reach controls beneath its cells",

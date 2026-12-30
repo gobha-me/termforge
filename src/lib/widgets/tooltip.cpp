@@ -81,12 +81,15 @@ auto Tooltip::observe(const Event& event, Clock::time_point now) -> void {
     if (key->action != KeyAction::Press || key->ctrl || key->alt || key->shift)
       return;
     if (key->key == Key::Escape) set_state(State::Hidden);
+    // App dispatches resize before input. Let draw() check visibility against
+    // the new layout when F1 arrives before the anchor has been laid out.
     if (key->key == Key::F1 && m_anchor_focused && !m_text.empty() &&
-        !m_anchor.intersect(m_viewport).empty())
+        (m_layout_pending || !m_anchor.intersect(m_viewport).empty()))
       set_state(State::Keyboard);
   } else if (std::holds_alternative<ResizeEvent>(event)) {
     m_viewport = {};
     m_pointer_inside = false;
+    m_layout_pending = true;
     if (m_state != State::Keyboard) set_state(State::Hidden);
   }
 }
@@ -107,6 +110,7 @@ auto Tooltip::update(Clock::time_point now) -> void {
 }
 
 auto Tooltip::draw(Screen& screen) -> void {
+  m_layout_pending = false;
   m_viewport = {0, 0, screen.cols(), screen.rows()};
   const Rect anchor = m_anchor.intersect(m_viewport);
   set_geometry({});

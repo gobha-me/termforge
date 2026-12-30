@@ -70,6 +70,7 @@ class Tooltip final : public Widget {
   Rgb m_fg{theme::kFg}, m_bg{theme::kBg};
   bool m_anchor_focused{false};
   bool m_pointer_inside{false};
+  bool m_layout_pending{false};
 };
 
 } // namespace termforge
