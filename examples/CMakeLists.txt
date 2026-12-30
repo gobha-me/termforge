@@ -28,6 +28,7 @@ set(EXAMPLES
   scrollbar
   scroll_view
   split_pane
+  tooltip
 )
 
 foreach(EXAMPLE ${EXAMPLES})

@@ -32,6 +32,7 @@
 #include <termforge/widgets/split_pane.hpp>
 #include <termforge/widgets/text_box.hpp>
 #include <termforge/widgets/theme.hpp>
+#include <termforge/widgets/tooltip.hpp>
 
 namespace {
 
@@ -69,6 +70,16 @@ class ScriptedApp final : public termforge::App {
 } // namespace
 
 auto main() -> int {
+  termforge::Tooltip tooltip{"Reset"};
+  termforge::Screen tooltip_screen{8, 4};
+  tooltip.set_anchor({0, 0, 3, 1});
+  tooltip.set_anchor_focused(true);
+  tooltip.draw(tooltip_screen);
+  tooltip.observe(termforge::KeyEvent{.key = termforge::Key::F1}, {});
+  tooltip.draw(tooltip_screen);
+  if (tooltip.rect() != termforge::Rect{0, 1, 7, 3} ||
+      tooltip_screen.text_at(1, 2) != "R")
+    return 1;
   termforge::Separator separator{"I/O"};
   separator.set_style(termforge::BorderStyle::Ascii);
   separator.set_geometry({0, 0, 7, 1});

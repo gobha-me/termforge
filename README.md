@@ -71,6 +71,8 @@ Landed and verified:
   [docs/scrollbar.md](docs/scrollbar.md) and `examples/scrollbar.cpp`.
 - **Separator** — a horizontal or vertical rule with an optional label and
   shared border glyphs. See [docs/separator.md](docs/separator.md).
+- **Tooltip** — passive help on hover or F1, with screen-clamped placement.
+  See [docs/tooltip.md](docs/tooltip.md) and `examples/tooltip.cpp`.
 - **SplitPane** — a non-owning two-pane divider with checked geometry, keyboard
   resize/collapse, and explicitly forwarded pointer drag. See
   [docs/split-pane.md](docs/split-pane.md) and `examples/split_pane.cpp`.

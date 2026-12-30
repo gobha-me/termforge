@@ -22,6 +22,7 @@ add_library(${PROJECT_NAME}_lib STATIC
   widgets/pixel_surface.cpp
   widgets/label.cpp
   widgets/separator.cpp
+  widgets/tooltip.cpp
   widgets/button.cpp
   widgets/progress_bar.cpp
   widgets/text_input.cpp
