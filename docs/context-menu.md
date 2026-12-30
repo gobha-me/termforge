@@ -2,7 +2,8 @@
 
 `ContextMenu` is an application-owned popup for actions on a selection or a
 pointer target. Include `<termforge/widgets/context_menu.hpp>` and configure
-it with the same `MenuItem` rows used by `MenuBar`.
+it with `ContextMenu::Item` rows. Each row has a `label`, an `action`, and an
+`enabled` flag that defaults to `true`.
 
 ```cpp
 ContextMenu menu;

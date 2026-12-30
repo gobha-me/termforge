@@ -133,6 +133,16 @@ auto opened_by_click(const std::vector<std::string>& titles, int c, int cols)
 
 } // namespace
 
+TEST_CASE("MenuBar: items support two-name structured bindings", "[menubar]") {
+  int calls = 0;
+  termforge::MenuItem item{.label = "Run", .action = [&] { ++calls; }};
+  const auto& [label, action] = item;
+  CHECK(label == "Run");
+  REQUIRE(action);
+  action();
+  CHECK(calls == 1);
+}
+
 // ── 1. The drift itself ─────────────────────────────────────────────────────
 
 TEST_CASE("MenuBar: a title carrying an ESC sequence measures what it paints",

@@ -1,21 +1,20 @@
 #pragma once
 
 #include <algorithm>
-#include <span>
-#include <string_view>
+#include <vector>
 
 #include "termforge/widgets/detail/dropdown.hpp"
-#include "termforge/widgets/menu_item.hpp"
 
 namespace termforge::detail {
 
-inline auto sanitize_menu_items(std::span<MenuItem> items) -> void {
+template <typename Item>
+auto sanitize_menu_items(std::vector<Item>& items) -> void {
   for (auto& item : items)
     item.label = Screen::sanitize(item.label);
 }
 
-inline auto menu_items_width(std::span<const MenuItem> items, int padding)
-    -> int {
+template <typename Item>
+auto menu_items_width(const std::vector<Item>& items, int padding) -> int {
   int width = 0;
   for (const auto& item : items)
     width = std::max(width, display_width(item.label) + padding);
@@ -35,12 +34,12 @@ inline auto navigate_menu_items(Key key, int count, int visible, int& selected,
   return true;
 }
 
-template <typename Close>
-auto activate_menu_item(std::span<const MenuItem> items, int index, Close close)
-    -> void {
+template <typename Item, typename Close>
+auto activate_menu_item(const std::vector<Item>& items, int index, Close close,
+                        bool Item::* enabled = nullptr) -> void {
   if (index < 0 || static_cast<std::size_t>(index) >= items.size()) return;
   const auto& item = items[static_cast<std::size_t>(index)];
-  if (!item.enabled) return;
+  if (enabled && !(item.*enabled)) return;
   // The action may replace the list, reopen it, or destroy its owner.
   auto action = item.action;
   close();

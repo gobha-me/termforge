@@ -11,7 +11,7 @@ namespace {
 constexpr int kLabelPad = 1;
 } // namespace
 
-auto ContextMenu::set_items(std::vector<MenuItem> items) -> void {
+auto ContextMenu::set_items(std::vector<Item> items) -> void {
   detail::sanitize_menu_items(items);
   m_width = detail::menu_items_width(items, kLabelPad + 1);
   close();
@@ -100,7 +100,8 @@ auto ContextMenu::handle_mouse(const MouseEvent& mouse) -> bool {
       (action == MouseAction::Press && mouse.button == 0)) {
     const int item = m_paint.item_at(count, mouse.y);
     if (action == MouseAction::Press) {
-      detail::activate_menu_item(m_items, item, [this] { close(); });
+      detail::activate_menu_item(
+          m_items, item, [this] { close(); }, &Item::enabled);
     } else if (item != m_selected) {
       m_selected = item;
       mark_dirty();
@@ -129,7 +130,8 @@ auto ContextMenu::on_event(const Event& ev) -> bool {
       if (key->key == Key::Escape)
         close();
       else if (m_paint.valid)
-        detail::activate_menu_item(m_items, m_selected, [this] { close(); });
+        detail::activate_menu_item(
+            m_items, m_selected, [this] { close(); }, &Item::enabled);
     }
     return true;
   }

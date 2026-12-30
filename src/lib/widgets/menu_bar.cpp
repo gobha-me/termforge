@@ -259,8 +259,7 @@ auto MenuBar::draw(Screen& screen) -> void {
         [&](int i) -> const std::string& {
           return menu.items[static_cast<std::size_t>(i)].label;
         },
-        theme_snapshot() ? Attr::Bold : Attr::None,
-        [&](int i) { return menu.items[static_cast<std::size_t>(i)].enabled; });
+        theme_snapshot() ? Attr::Bold : Attr::None);
     // Memoize what was just painted (#96). Hover/press/hit_test read this until
     // the next open draw (or until close / content mutation clears it).
     m_paint.record(ddr, m_scroll);

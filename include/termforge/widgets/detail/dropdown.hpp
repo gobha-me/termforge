@@ -194,7 +194,8 @@ auto draw_dropdown_rows(Screen& screen, Rect dr, int count, int highlight,
     const Rgb fg = is_hl ? highlight_fg : normal_fg;
     const Rgb bg = is_hl ? highlight_bg : normal_bg;
     auto attrs = is_hl ? highlight_attrs : Attr::None;
-    std::string_view row_mark = is_hl ? std::string_view{mark} : std::string_view{};
+    std::string_view row_mark =
+        is_hl ? std::string_view{mark} : std::string_view{};
     if constexpr (!std::is_same_v<Enabled, std::nullptr_t>) {
       if (!enabled_at(item)) {
         attrs |= Attr::Dim;
@@ -207,8 +208,7 @@ auto draw_dropdown_rows(Screen& screen, Rect dr, int count, int highlight,
     // Empty means it did not fit the gutter it was given, so the label wins
     // the columns -- silently, the way every other layout truncation here does
     // (ListWidget's gutter, Frame titles).
-    if (!row_mark.empty())
-      screen.write_text(dr.x, dy, row_mark, fg, bg, attrs);
+    if (!row_mark.empty()) screen.write_text(dr.x, dy, row_mark, fg, bg, attrs);
     const int avail = std::max(0, dr.w - label_pad - 1);
     screen.write_text(dr.x + label_pad, dy,
                       truncate_to_width(label_at(item), avail), fg, bg, attrs);

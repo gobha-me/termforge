@@ -9,7 +9,6 @@
 #include "termforge/core/renderer.hpp"
 #include "termforge/drivers/fallback_driver.hpp"
 #include "termforge/widgets/context_menu.hpp"
-#include "termforge/widgets/menu_bar.hpp"
 
 using namespace termforge;
 using namespace tfsupport;
@@ -220,31 +219,13 @@ TEST_CASE("ContextMenu detaches its callback and closes before invocation",
   CHECK(calls == 2);
 }
 
-TEST_CASE("Menu actions show disabled and selected states without color",
-          "[contextmenu][menubar]") {
-  int calls = 0;
-  MenuBar bar;
-  bar.set_style(BorderStyle::Ascii);
-  bar.set_geometry({0, 0, 12, 1});
-  bar.set_menus(
-      {{"File", {{"Blocked", [&] { ++calls; }, false}, {"Blank", {}}}}});
-  REQUIRE(bar.on_event(key(Key::Down)));
-  Screen screen{20, 4};
-  bar.draw(screen);
-  CHECK(screen.text_at(0, 1) == "x");
-  CHECK(bar.on_event(press(0, 1)));
-  CHECK(bar.on_event(key(Key::Enter)));
-  CHECK(calls == 0);
-  REQUIRE(bar.dropdown_open());
-  CHECK(bar.on_event(key(Key::Down)));
-  CHECK(bar.on_event(key(Key::Enter)));
-  CHECK_FALSE(bar.dropdown_open());
-
+TEST_CASE("ContextMenu shows disabled and selected states without color",
+          "[contextmenu]") {
   ContextMenu menu;
   menu.set_style(BorderStyle::Ascii);
-  menu.set_items({{"Run", {}}, {"Blocked", [&] { ++calls; }, false}});
+  menu.set_items({{"Run", {}}, {"Blocked", {}, false}});
   menu.open_at(0, 0);
-  screen.clear();
+  Screen screen{20, 4};
   menu.draw(screen);
   std::string wire;
   FallbackDriver driver;
@@ -255,4 +236,6 @@ TEST_CASE("Menu actions show disabled and selected states without color",
   CHECK(wire.find("*Run") != std::string::npos);
   CHECK(wire.find("-Blocked") != std::string::npos);
   CHECK(all_seven_bit(wire));
+  CHECK(menu.on_event(key(Key::Enter)));
+  CHECK_FALSE(menu.is_open());
 }

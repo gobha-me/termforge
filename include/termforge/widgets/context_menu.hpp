@@ -1,11 +1,12 @@
 #pragma once
 
+#include <functional>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "termforge/widgets/detail/dropdown.hpp"
 #include "termforge/widgets/glyphs.hpp"
-#include "termforge/widgets/menu_item.hpp"
 #include "termforge/widgets/widget.hpp"
 
 namespace termforge {
@@ -16,7 +17,14 @@ namespace termforge {
 // presses outside the popup for click-away dismissal).
 class ContextMenu final : public Widget {
  public:
-  auto set_items(std::vector<MenuItem> items) -> void;
+  struct Item {
+    std::string label;
+    std::function<void()> action;
+    // Disabled rows can be highlighted. Activation leaves the popup open.
+    bool enabled{true};
+  };
+
+  auto set_items(std::vector<Item> items) -> void;
 
   // Start a fresh showing at the requested top-left cell. The next draw
   // clamps the popup to the screen. An empty list stays closed.
@@ -38,7 +46,7 @@ class ContextMenu final : public Widget {
   auto clear_paint() -> void;
   auto handle_mouse(const MouseEvent& mouse) -> bool;
 
-  std::vector<MenuItem> m_items;
+  std::vector<Item> m_items;
   int m_anchor_x{0};
   int m_anchor_y{0};
   int m_selected{-1};
