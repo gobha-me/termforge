@@ -69,6 +69,8 @@ Landed and verified:
 - **Standalone Scrollbar** — an application-owned view control over caller
   content units, with click/wheel/keyboard paging and no hidden capture. See
   [docs/scrollbar.md](docs/scrollbar.md) and `examples/scrollbar.cpp`.
+- **Separator** — a horizontal or vertical rule with an optional label and
+  shared border glyphs. See [docs/separator.md](docs/separator.md).
 - **SplitPane** — a non-owning two-pane divider with checked geometry, keyboard
   resize/collapse, and explicitly forwarded pointer drag. See
   [docs/split-pane.md](docs/split-pane.md) and `examples/split_pane.cpp`.
