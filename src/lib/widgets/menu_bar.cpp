@@ -3,7 +3,7 @@
 #include <algorithm>
 
 #include "detail/width.hpp"
-#include "termforge/widgets/detail/callback.hpp"
+#include "menu_items.hpp"
 #include "termforge/widgets/detail/dropdown.hpp"
 #include "termforge/widgets/detail/glyph_fit.hpp"
 #include "termforge/widgets/detail/strip.hpp"
@@ -33,8 +33,7 @@ namespace {
 // inside one Menu.
 auto sanitize_menu(Menu& menu) -> void {
   menu.title = Screen::sanitize(menu.title);
-  for (auto& item : menu.items)
-    item.label = Screen::sanitize(item.label);
+  detail::sanitize_menu_items(menu.items);
 }
 
 } // namespace
@@ -81,13 +80,6 @@ auto MenuBar::layout_menus() const -> TitleLayout {
       });
 }
 
-auto MenuBar::dropdown_width(const Menu& menu, int title_w) const -> int {
-  int w = title_w;
-  for (const auto& item : menu.items)
-    w = std::max(w, detail::display_width(item.label) + 4);
-  return w;
-}
-
 auto MenuBar::dropdown_rect(const TitleLayout* layout) const -> Rect {
   if (!dropdown_open() || m_active < 0 ||
       m_active >= static_cast<int>(m_menus.size()))
@@ -121,7 +113,7 @@ auto MenuBar::dropdown_rect(const TitleLayout* layout) const -> Rect {
   // scrolls into view rather than being unreachable for good.
   const int h = detail::dropdown_visible_rows(
       static_cast<int>(menu.items.size()), anchor, m_screen_rows);
-  return {mx, anchor, dropdown_width(menu, mw), h};
+  return {mx, anchor, std::max(mw, detail::menu_items_width(menu.items, 4)), h};
 }
 
 auto MenuBar::hit_test(int px, int py) const -> bool {
@@ -267,7 +259,8 @@ auto MenuBar::draw(Screen& screen) -> void {
         [&](int i) -> const std::string& {
           return menu.items[static_cast<std::size_t>(i)].label;
         },
-        theme_snapshot() ? Attr::Bold : Attr::None);
+        theme_snapshot() ? Attr::Bold : Attr::None,
+        [&](int i) { return menu.items[static_cast<std::size_t>(i)].enabled; });
     // Memoize what was just painted (#96). Hover/press/hit_test read this until
     // the next open draw (or until close / content mutation clears it).
     m_paint.record(ddr, m_scroll);
@@ -352,14 +345,7 @@ auto MenuBar::handle_mouse(const MouseEvent& m) -> bool {
     // stays consumed.
     const int item = m_paint.item_at(count, m.y);
     const auto& menu = m_menus[static_cast<std::size_t>(m_active)];
-    if (item >= 0) {
-      // Detach the action before closing — the action may mutate the menus.
-      // The copy IS the detach, so call it directly (#56 item 5): routing a
-      // local through invoke_copy would copy it a second time for nothing.
-      auto action = menu.items[static_cast<std::size_t>(item)].action;
-      close_dropdown();
-      if (action) action();
-    }
+    detail::activate_menu_item(menu.items, item, [this] { close_dropdown(); });
     return true;
   }
 
@@ -377,7 +363,7 @@ auto MenuBar::on_event(const Event& ev) -> bool {
   const int menu_count = static_cast<int>(m_menus.size());
 
   if (dropdown_open()) {
-    auto& menu = m_menus[static_cast<std::size_t>(m_active)];
+    const auto& menu = m_menus[static_cast<std::size_t>(m_active)];
     const int count = static_cast<int>(menu.items.size());
     // The height of the visible WINDOW, not the reach of the arrows (#85).
     // Every item is reachable; the window follows the selection so that what
@@ -391,37 +377,9 @@ auto MenuBar::on_event(const Event& ev) -> bool {
       return true;
     }
     if (visible <= 0) return true; // nothing fits: only dismissal keys work
-    const auto reveal = [this, count, visible] {
-      m_scroll = detail::dropdown_reveal(m_scroll, m_selected, count, visible);
+    if (detail::navigate_menu_items(k->key, count, visible, m_selected,
+                                    m_scroll)) {
       mark_dirty();
-    };
-    if (k->key == Key::Up) {
-      m_selected = std::max(0, m_selected - 1);
-      reveal();
-      return true;
-    }
-    if (k->key == Key::Down) {
-      // max(0, ...) like Select's and like End below: with count == 0 the min
-      // alone writes -1, and -1 IS the closed flag, so the dropdown would close
-      // by side effect without running close_dropdown(). Unreachable today (the
-      // visible <= 0 return above fires first when count is 0) -- kept because
-      // the other three arrow handlers carry it, and an asymmetry between them
-      // is the drift this header exists to end.
-      m_selected = std::max(0, std::min(count - 1, m_selected + 1));
-      reveal();
-      return true;
-    }
-    // Home/End: MenuBar had neither until #85. Landing them in Select alone
-    // would be the drift detail/dropdown.hpp exists to end, and a 20-item menu
-    // in a 5-row window needs them more than a short one ever did.
-    if (k->key == Key::Home) {
-      m_selected = 0;
-      reveal();
-      return true;
-    }
-    if (k->key == Key::End) {
-      m_selected = std::max(0, count - 1);
-      reveal();
       return true;
     }
     if (k->key == Key::Left) {
@@ -436,21 +394,9 @@ auto MenuBar::on_event(const Event& ev) -> bool {
       open_menu((m_active + 1) % menu_count);
       return true;
     }
-    if (k->key == Key::Enter) {
-      // Bound by the item count, not the window: every item is reachable now,
-      // and the reveal above guarantees the selection is inside the painted
-      // window whenever it moved (#85).
-      if (m_selected >= 0 && m_selected < count) {
-        // Detach the action before closing, exactly like the mouse path:
-        // the action may call set_menus()/add_menu(), and a vector
-        // reallocation would destroy the std::function mid-call. The copy
-        // IS the detach (#56 item 5) — no second copy through invoke_copy.
-        auto action = menu.items[static_cast<std::size_t>(m_selected)].action;
-        close_dropdown();
-        if (action) action();
-      }
-      return true;
-    }
+    if (k->key == Key::Enter)
+      detail::activate_menu_item(menu.items, m_selected,
+                                 [this] { close_dropdown(); });
     return true; // consume all keys while dropdown is open
   }
 

@@ -41,8 +41,10 @@
 // dirty flags -- callers mark_dirty as they already do.
 
 #include <algorithm>
+#include <cstddef>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 #include "termforge/core/screen.hpp" // also pulls in detail/width.hpp
 #include "termforge/widgets/detail/glyph_fit.hpp"
@@ -147,12 +149,13 @@ inline constexpr int kDropdownWheelStep = 1;
 // Three adjacent string_view parameters are swappable by mistake and the swap
 // compiles, which is exactly the class of error this header exists to prevent;
 // both call sites already had a MarkGlyphs in hand.
-template <typename F>
+template <typename F, typename Enabled = std::nullptr_t>
 auto draw_dropdown_rows(Screen& screen, Rect dr, int count, int highlight,
                         int scroll, int label_pad, Rgb normal_fg, Rgb normal_bg,
                         Rgb highlight_fg, Rgb highlight_bg,
                         const MarkGlyphs& glyphs, F&& label_at,
-                        Attr highlight_attrs = Attr::None) -> void {
+                        Attr highlight_attrs = Attr::None,
+                        Enabled enabled_at = nullptr) -> void {
   if (dr.w <= 0 || dr.h <= 0) return;
   if (count < 0) count = 0;
   // The same clamp the hit-test applies, from the same function -- see
@@ -190,13 +193,22 @@ auto draw_dropdown_rows(Screen& screen, Rect dr, int count, int highlight,
     const bool is_hl = (item == highlight);
     const Rgb fg = is_hl ? highlight_fg : normal_fg;
     const Rgb bg = is_hl ? highlight_bg : normal_bg;
-    const auto attrs = is_hl ? highlight_attrs : Attr::None;
+    auto attrs = is_hl ? highlight_attrs : Attr::None;
+    std::string_view row_mark = is_hl ? std::string_view{mark} : std::string_view{};
+    if constexpr (!std::is_same_v<Enabled, std::nullptr_t>) {
+      if (!enabled_at(item)) {
+        attrs |= Attr::Dim;
+        // Keep both disabled and highlighted states legible in one cell,
+        // even on a driver that ignores color and attributes.
+        if (label_pad > 0) row_mark = is_hl ? "x" : "-";
+      }
+    }
     screen.fill_rect(dr.x, dy, dr.w, 1, fg, bg, attrs);
     // Empty means it did not fit the gutter it was given, so the label wins
     // the columns -- silently, the way every other layout truncation here does
     // (ListWidget's gutter, Frame titles).
-    if (is_hl && !mark.empty())
-      screen.write_text(dr.x, dy, mark, fg, bg, attrs);
+    if (!row_mark.empty())
+      screen.write_text(dr.x, dy, row_mark, fg, bg, attrs);
     const int avail = std::max(0, dr.w - label_pad - 1);
     screen.write_text(dr.x + label_pad, dy,
                       truncate_to_width(label_at(item), avail), fg, bg, attrs);

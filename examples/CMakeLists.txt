@@ -29,6 +29,7 @@ set(EXAMPLES
   scroll_view
   split_pane
   tooltip
+  context_menu
 )
 
 foreach(EXAMPLE ${EXAMPLES})

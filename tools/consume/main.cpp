@@ -19,6 +19,7 @@
 #include <termforge/core/styled_text.hpp>
 #include <termforge/drivers/fallback_driver.hpp>
 #include <termforge/drivers/kitty_driver.hpp>
+#include <termforge/widgets/context_menu.hpp>
 #include <termforge/widgets/dialogs.hpp>
 #include <termforge/widgets/label.hpp>
 #include <termforge/widgets/layout.hpp>
@@ -70,6 +71,18 @@ class ScriptedApp final : public termforge::App {
 } // namespace
 
 auto main() -> int {
+  termforge::ContextMenu actions;
+  bool invoked = false;
+  actions.set_items({{"Run", [&] { invoked = true; }}});
+  actions.open_at(7, 3);
+  termforge::Screen action_screen{8, 4};
+  actions.draw(action_screen);
+  if (actions.rect() != termforge::Rect{3, 3, 5, 1} ||
+      action_screen.text_at(4, 3) != "R" ||
+      !actions.on_event(termforge::KeyEvent{.key = termforge::Key::Enter}) ||
+      actions.is_open() || !invoked)
+    return 1;
+
   termforge::Tooltip tooltip{"Reset"};
   termforge::Screen tooltip_screen{8, 4};
   tooltip.set_anchor({0, 0, 3, 1});

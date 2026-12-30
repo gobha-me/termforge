@@ -28,6 +28,7 @@ add_library(${PROJECT_NAME}_lib STATIC
   widgets/text_input.cpp
   widgets/frame.cpp
   widgets/menu_bar.cpp
+  widgets/context_menu.cpp
   widgets/focus_ring.cpp
   widgets/dialog.cpp
   widgets/dialogs.cpp

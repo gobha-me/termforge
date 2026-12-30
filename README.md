@@ -73,6 +73,9 @@ Landed and verified:
   shared border glyphs. See [docs/separator.md](docs/separator.md).
 - **Tooltip** — passive help on hover or F1, with screen-clamped placement.
   See [docs/tooltip.md](docs/tooltip.md) and `examples/tooltip.cpp`.
+- **ContextMenu** — anchored actions for a keyboard selection or pointer
+  target. See [docs/context-menu.md](docs/context-menu.md) and
+  `examples/context_menu.cpp`.
 - **SplitPane** — a non-owning two-pane divider with checked geometry, keyboard
   resize/collapse, and explicitly forwarded pointer drag. See
   [docs/split-pane.md](docs/split-pane.md) and `examples/split_pane.cpp`.
