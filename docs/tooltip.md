@@ -44,10 +44,12 @@ The App owns the tooltip. It holds a sanitized copy of its text and the
 anchor rectangle by value. `observe`, `update`, and `draw` invoke no
 callbacks. Forward observations before routing to handlers that might
 destroy or replace the tooltip, then use the current objects for any further
-work. Call `reset_transient()` when replacing the anchor at the same geometry,
-hiding its UI, or switching to a modal surface. The tooltip itself is drawn
-in the normal cell pass. An anchor move or resize event cancels hover.
-Keyboard help reflows as long as the anchor stays focused and visible.
+work. Call `reset_transient()` whenever the App replaces the anchor control,
+including replacements at a different position or size. Also reset when
+hiding its UI or switching to a modal surface. During ordinary relayout, pass
+the same control's new bounds to `set_anchor` so open keyboard help follows
+the control while it stays focused and visible. An anchor move or resize
+event cancels hover.
 
 ## Placement and text
 

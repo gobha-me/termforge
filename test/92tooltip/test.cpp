@@ -59,8 +59,19 @@ class HelpApp final : public App {
     test_run_frames(1, 24, 6, &output);
   }
 
+  auto replace_anchor() -> void {
+    tip->reset_transient();
+    focus.clear();
+    anchor.emplace("New");
+    focus.add(&*anchor);
+    focus.add(&action);
+    anchor_rect = {12, 2, 8, 1};
+    tip->set_text("New help");
+  }
+
   SyntheticClock clock;
   std::optional<Button> anchor{std::in_place, "Anchor"};
+  Rect anchor_rect{2, 1, 8, 1};
   Button action{"Action"};
   std::optional<Tooltip> tip{std::in_place, "Help"};
   FocusRing focus;
@@ -93,7 +104,7 @@ class HelpApp final : public App {
   auto on_render(Screen& screen) -> void override {
     screen.clear();
     if (anchor) {
-      anchor->set_geometry({2, 1, 8, 1});
+      anchor->set_geometry(anchor_rect);
       anchor->draw(screen);
     }
     action.set_geometry({2, 3, 8, 1});
@@ -425,6 +436,40 @@ TEST_CASE("Tooltip opens on F1 in the same App frame as a resize",
   CHECK_FALSE(app.modal());
   CHECK(app.tip->rect() == Rect{2, 2, 6, 3});
   CHECK(row_text(app.screen(), 3, 3, 4) == "Help");
+}
+
+TEST_CASE("Tooltip requires a fresh F1 after App replaces the focused anchor",
+          "[tooltip]") {
+  HelpApp app;
+  app.anchor->on_activate([&app] { app.replace_anchor(); });
+  app.frame();
+  app.post(KeyEvent{.key = Key::F1});
+  app.frame();
+  REQUIRE(app.tip->rect() == Rect{2, 2, 6, 3});
+  CHECK(row_text(app.screen(), 3, 3, 4) == "Help");
+  CHECK(app.help_keys == 1);
+
+  app.anchor_rect = {4, 1, 8, 1};
+  app.frame();
+  REQUIRE(app.tip->rect() == Rect{4, 2, 6, 3});
+  CHECK(row_text(app.screen(), 3, 5, 4) == "Help");
+
+  app.post(KeyEvent{.key = Key::Enter});
+  app.frame();
+  REQUIRE(app.anchor);
+  CHECK(app.anchor->rect() == Rect{12, 2, 8, 1});
+  CHECK(app.focus.current() == &*app.anchor);
+  CHECK(row_text(app.screen(), 2, 14, 3) == "New");
+  CHECK(app.tip->rect().empty());
+  CHECK(row_text(app.screen(), 4, 13, 8) == "        ");
+  CHECK(app.help_keys == 1);
+
+  app.post(KeyEvent{.key = Key::F1});
+  app.frame();
+  CHECK(app.help_keys == 2);
+  CHECK(app.focus.current() == &*app.anchor);
+  CHECK(app.tip->rect() == Rect{12, 3, 10, 3});
+  CHECK(row_text(app.screen(), 4, 13, 8) == "New help");
 }
 
 TEST_CASE("Tooltip mouse events reach controls beneath its cells",
