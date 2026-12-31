@@ -34,6 +34,7 @@
 #include <termforge/widgets/text_box.hpp>
 #include <termforge/widgets/theme.hpp>
 #include <termforge/widgets/tooltip.hpp>
+#include <termforge/widgets/tree_view.hpp>
 
 namespace {
 
@@ -126,6 +127,19 @@ auto main() -> int {
       !scrollbar.on_event(
           termforge::KeyEvent{.key = termforge::Key::PageDown}) ||
       scrollbar.offset() != 5)
+    return 1;
+  termforge::TreeView tree;
+  tree.set_geometry({0, 0, 14, 2});
+  tree.set_style(termforge::BorderStyle::Ascii);
+  if (!tree.set_nodes({{1, termforge::kTreeRoot, "Root"}, {2, 1, "Child"}}) ||
+      !tree.on_event(termforge::KeyEvent{.key = termforge::Key::Right}) ||
+      !tree.on_event(termforge::KeyEvent{.key = termforge::Key::Right}) ||
+      tree.selected() != 2 || tree.row_of(2) != 1)
+    return 1;
+  termforge::Screen tree_screen{14, 2};
+  tree.draw(tree_screen);
+  if (tree_screen.text_at(0, 1) != "*" || tree_screen.text_at(6, 1) != "C" ||
+      !scrollbar.set_viewport(tree.viewport()))
     return 1;
   constexpr std::array tracks{termforge::LayoutTrack{},
                               termforge::LayoutTrack{}};
