@@ -61,22 +61,17 @@
 // form — after the setter there IS no raw copy left in the object for a later
 // paint-site edit to re-measure.
 
-#include <functional>
 #include <string>
 #include <vector>
 
 #include "termforge/widgets/detail/dropdown.hpp"
 #include "termforge/widgets/detail/strip.hpp"
 #include "termforge/widgets/glyphs.hpp"
+#include "termforge/widgets/menu_item.hpp"
 #include "termforge/widgets/theme.hpp"
 #include "termforge/widgets/widget.hpp"
 
 namespace termforge {
-
-struct MenuItem {
-  std::string label;
-  std::function<void()> action;
-};
 
 struct Menu {
   std::string title;
@@ -161,9 +156,6 @@ class MenuBar final : public Widget {
   // consumer drift into different containers.
   using TitleLayout = std::vector<detail::StripSpan>;
   auto layout_menus() const -> TitleLayout;
-
-  // Width of a menu's dropdown given its title width.
-  auto dropdown_width(const Menu& menu, int title_w) const -> int;
 
   // Screen rect of the open dropdown; {0,0,0,0} when closed. draw() and
   // hit_test()/on_event() share this so they can never disagree. draw()
