@@ -27,6 +27,7 @@ set(EXAMPLES
   numeric_settings
   scrollbar
   scroll_view
+  tree_view
   split_pane
   tooltip
   context_menu

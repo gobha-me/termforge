@@ -46,6 +46,7 @@ add_library(${PROJECT_NAME}_lib STATIC
   widgets/layout.cpp
   widgets/scrollbar.cpp
   widgets/scroll_view.cpp
+  widgets/tree_view.cpp
   widgets/split_pane.cpp
   drivers/terminal_driver.cpp
   drivers/ansi_rgb_driver.cpp

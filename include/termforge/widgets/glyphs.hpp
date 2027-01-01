@@ -132,6 +132,24 @@ static_assert(sizeof(GridGlyphs) == 3 * sizeof(std::string_view),
   return style == BorderStyle::Ascii;
 }
 
+// Tree branch connectors and expanders. Expanders and pipes occupy one cell.
+// The hollow expander is distinct from the filled selection marker.
+struct TreeGlyphs {
+  std::string_view expanded, collapsed, leaf, tee, elbow, pipe;
+};
+
+[[nodiscard]] constexpr auto tree_glyphs(BorderStyle style) noexcept
+    -> TreeGlyphs {
+  switch (style) {
+    case BorderStyle::Single:
+    case BorderStyle::Rounded: return {"▿", "▹", " ", "├─", "└─", "│"};
+    case BorderStyle::Double: return {"▿", "▹", " ", "╠═", "╚═", "║"};
+    case BorderStyle::Heavy: return {"▿", "▹", " ", "┣━", "┗━", "┃"};
+    case BorderStyle::Ascii: return {"-", "+", " ", "|-", "`-", "|"};
+  }
+  return {"▿", "▹", " ", "├─", "└─", "│"};
+}
+
 // The marks a widget states a choice with — the form controls of #19, plus
 // ListWidget's selected row (#72), which is not a form control but has the same
 // need: one mark, whose only axis of variation is whether it may leave 7-bit
