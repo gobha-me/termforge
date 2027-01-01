@@ -76,3 +76,11 @@ uses 7-bit chrome, including the marker, branches and expanders.
 drop outer branch lanes as needed to keep a column available for the label.
 Labels clip by display columns and preserve complete graphemes through
 the normal Screen text path.
+
+## Draw allocations
+
+`TreeView::draw(Screen&)` visits only rows in the visible viewport. Drawing
+uses no heap allocations for graphemes that fit in the Screen's inline cell
+storage. A longer grapheme can allocate through the Screen's existing spill
+storage so its full text and display width are preserved. The preparation
+contract for moving those allocations out of drawing is tracked in #448.
